@@ -255,6 +255,35 @@ describe("pi-sequential-thinking loadConfigWithSources", () => {
     expect(loadConfigWithSources(configPath)).toBeNull();
   });
 
+  it("ignores the removed SEQ_THINK_CONFIG env var", () => {
+    const base = mkdtempSync(join(tmpdir(), "pi-seq-think-load-legacy-env-"));
+    const configPath = join(base, "legacy.json");
+    writeFileSync(configPath, JSON.stringify({ storageDir: "/legacy" }), "utf-8");
+
+    const originalLegacy = process.env.SEQ_THINK_CONFIG;
+    const originalCurrent = process.env.SEQ_THINK_CONFIG_FILE;
+    const originalHome = process.env.HOME;
+    const originalCwd = process.cwd();
+    const isolatedHome = mkdtempSync(join(tmpdir(), "pi-seq-think-load-legacy-env-home-"));
+    const isolatedCwd = mkdtempSync(join(tmpdir(), "pi-seq-think-load-legacy-env-cwd-"));
+
+    process.env.SEQ_THINK_CONFIG = configPath;
+    delete process.env.SEQ_THINK_CONFIG_FILE;
+    process.env.HOME = isolatedHome;
+    process.chdir(isolatedCwd);
+
+    try {
+      expect(loadConfigWithSources(undefined)).toBeNull();
+    } finally {
+      process.chdir(originalCwd);
+      if (originalLegacy !== undefined) process.env.SEQ_THINK_CONFIG = originalLegacy;
+      else delete process.env.SEQ_THINK_CONFIG;
+      if (originalCurrent !== undefined) process.env.SEQ_THINK_CONFIG_FILE = originalCurrent;
+      if (originalHome) process.env.HOME = originalHome;
+      else delete process.env.HOME;
+    }
+  });
+
   it("loads valid config file", () => {
     const base = mkdtempSync(join(tmpdir(), "pi-seq-think-load-valid-"));
     const configPath = join(base, "seq-think.json");

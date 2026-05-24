@@ -3,7 +3,6 @@
  */
 
 import { createHash } from "node:crypto";
-import type { Dir } from "node:fs";
 import {
   accessSync,
   chmodSync,
@@ -11,7 +10,6 @@ import {
   constants as fsConstants,
   lstatSync,
   mkdirSync,
-  opendirSync,
   readFileSync,
   renameSync,
   statSync,
@@ -19,7 +17,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { listBackupFiles, listNamedSessionIds, type PathDisclosure, redactPath } from "./storage-helpers.js";
 import {
   DEFAULT_HISTORY_LIMIT,
   isRecord,
@@ -120,7 +119,7 @@ export interface SessionStatusMetadata {
 export interface ThinkingStatus {
   storageDir: string;
   defaultSessionFile: string;
-  pathDisclosure: "home_redacted" | "relative" | "absolute_diagnostic";
+  pathDisclosure: PathDisclosure;
   namedSessionCount: number;
   totalThoughts?: number;
   sessions: SessionStatusMetadata[];
@@ -252,7 +251,7 @@ export class ThoughtStorage {
       ...this.createOperationResult(session, thoughts.length, thoughts.length, thoughts, exportedAt, true),
       exportedAt,
       overwroteExistingFile,
-      filePath: this.redactPath(targetPath).value,
+      filePath: this.redactStoragePath(targetPath).value,
     };
   }
 
@@ -306,7 +305,7 @@ export class ThoughtStorage {
   }
 
   getStatus(options: { effectiveConfig?: EffectiveConfigStatus } = {}): ThinkingStatus {
-    const namedSessionListing = this.listNamedSessionIds();
+    const namedSessionListing = listNamedSessionIds(this.storageDir);
     const namedSessionsComplete = !namedSessionListing.overflowed && !namedSessionListing.error;
 
     const sessions: SessionStatusMetadata[] = [this.getSessionMetadata(null)];
@@ -325,7 +324,7 @@ export class ThoughtStorage {
     }
 
     const corruptSessionCount = sessions.filter((session) => session.corrupt).length;
-    const backupListing = this.listBackupFiles();
+    const backupListing = listBackupFiles(this.storageDir);
     const complete = namedSessionsComplete && backupListing.complete && corruptSessionCount === 0;
     const completenessReasons = [
       namedSessionListing.overflowed
@@ -340,8 +339,8 @@ export class ThoughtStorage {
     // totalThoughts is omitted whenever enumeration is partial OR any session
     // failed to load: otherwise the sum silently understates content.
     const totalThoughts = complete ? sessions.reduce((sum, session) => sum + session.thoughtCount, 0) : undefined;
-    const storageRedaction = this.redactPath(this.storageDir);
-    const defaultFileRedaction = this.redactPath(this.currentSessionFile);
+    const storageRedaction = this.redactStoragePath(this.storageDir);
+    const defaultFileRedaction = this.redactStoragePath(this.currentSessionFile);
 
     return {
       storageDir: storageRedaction.value,
@@ -442,7 +441,7 @@ export class ThoughtStorage {
       if (options.missingAsEmpty) {
         return { thoughts: [], lastUpdated: null, warnings: [] };
       }
-      throw new Error(`File not found: ${this.redactPath(filePath).value}`);
+      throw new Error(`File not found: ${this.redactStoragePath(filePath).value}`);
     }
 
     this.ensureReadableFile(filePath, options.explicitImport);
@@ -464,12 +463,12 @@ export class ThoughtStorage {
       return this.parseSessionData(data, options.explicitImport);
     } catch (error) {
       if (options.backupCorrupted) {
-        console.warn(`[pi-sequential-thinking] Error loading ${this.redactPath(filePath).value}: ${error}`);
+        console.warn(`[pi-sequential-thinking] Error loading ${this.redactStoragePath(filePath).value}: ${error}`);
         this.backupCorruptedFile(filePath);
         return { thoughts: [], lastUpdated: null, warnings: [] };
       }
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`Invalid session file ${this.redactPath(filePath).value}: ${message}`);
+      throw new Error(`Invalid session file ${this.redactStoragePath(filePath).value}: ${message}`);
     }
   }
 
@@ -654,128 +653,16 @@ export class ThoughtStorage {
     return counts;
   }
 
-  private listNamedSessionIds(): { ids: string[]; overflowed: boolean; error?: string } {
-    const sessionsDir = join(this.storageDir, "sessions");
-    if (!existsSync(sessionsDir)) {
-      return { ids: [], overflowed: false };
-    }
-
-    const sessionIds: string[] = [];
-    let overflowed = false;
-    let dir: Dir;
-    try {
-      dir = opendirSync(sessionsDir);
-    } catch (error) {
-      // EACCES / EMFILE on the sessions directory must not crash status.
-      // Surface the failure as a partial-enumeration reason.
-      const message = error instanceof Error ? error.message : String(error);
-      return { ids: [], overflowed: true, error: message };
-    }
-    try {
-      for (let entry = dir.readSync(); entry !== null; entry = dir.readSync()) {
-        if (entry.isFile() && entry.name.endsWith(".json")) {
-          if (sessionIds.length >= STATUS_ENUMERATION_SESSION_THRESHOLD) {
-            overflowed = true;
-            break;
-          }
-          sessionIds.push(entry.name.slice(0, -".json".length));
-        }
-      }
-    } finally {
-      dir.closeSync();
-    }
-
-    return { ids: sessionIds.sort(), overflowed };
-  }
-
-  private listBackupFiles(): { files: string[]; complete: boolean; reason?: string } {
-    const files: string[] = [];
-    const dirs = [this.storageDir];
-    const maxInspectedEntries = STATUS_ENUMERATION_SESSION_THRESHOLD * 10;
-    let inspectedEntries = 0;
-    let complete = true;
-    let errorCount = 0;
-
-    while (dirs.length > 0) {
-      if (inspectedEntries >= maxInspectedEntries || files.length > STATUS_ENUMERATION_SESSION_THRESHOLD) {
-        complete = false;
-        break;
-      }
-
-      const dirPath = dirs.pop();
-      if (!dirPath || !existsSync(dirPath)) {
-        continue;
-      }
-
-      let dir: Dir;
-      try {
-        dir = opendirSync(dirPath);
-      } catch {
-        complete = false;
-        errorCount += 1;
-        continue;
-      }
-
-      try {
-        for (let entry = dir.readSync(); entry !== null; entry = dir.readSync()) {
-          inspectedEntries += 1;
-          const fullPath = join(dirPath, entry.name);
-          if (entry.isDirectory()) {
-            dirs.push(fullPath);
-          } else if (entry.isFile() && entry.name.includes(".bak.") && !entry.name.endsWith(".json")) {
-            // Backup names are `<orig>.bak.<timestamp>` (no .json suffix). Excluding
-            // .json files here prevents a session file like `foo.bak.json` from
-            // showing up in both backupFiles and sessions.
-            files.push(relative(this.storageDir, fullPath));
-          }
-
-          if (inspectedEntries >= maxInspectedEntries || files.length > STATUS_ENUMERATION_SESSION_THRESHOLD) {
-            complete = false;
-            break;
-          }
-        }
-      } catch {
-        complete = false;
-        errorCount += 1;
-      } finally {
-        dir.closeSync();
-      }
-    }
-
-    const reasons: string[] = [];
-    if (files.length > STATUS_ENUMERATION_SESSION_THRESHOLD || inspectedEntries >= maxInspectedEntries) {
-      reasons.push("Backup file enumeration exceeded status bounds; backupFiles is partial.");
-    }
-    if (errorCount > 0) {
-      reasons.push("Backup file enumeration skipped unreadable directories; backupFiles is partial.");
-    }
-
-    return {
-      files: files.slice(0, STATUS_ENUMERATION_SESSION_THRESHOLD).sort(),
-      complete,
-      reason: reasons.length > 0 ? reasons.join(" ") : undefined,
-    };
-  }
-
   private redactEffectiveConfig(config: EffectiveConfigStatus): EffectiveConfigStatus {
     return {
       ...config,
-      storageDir: config.storageDir ? this.redactPath(resolve(config.storageDir)).value : undefined,
+      storageDir: config.storageDir ? redactPath(resolve(config.storageDir), this.homeDir).value : undefined,
       sources: { ...config.sources },
     };
   }
 
-  private redactPath(filePath: string): { value: string; disclosure: ThinkingStatus["pathDisclosure"] } {
-    const resolvedHome = resolve(this.homeDir);
-    const resolvedPath = resolve(filePath);
-    if (resolvedPath === resolvedHome || resolvedPath.startsWith(`${resolvedHome}/`)) {
-      const suffix = resolvedPath.slice(resolvedHome.length);
-      return { value: suffix ? `~${suffix}` : "~", disclosure: "home_redacted" };
-    }
-    if (!isAbsolute(filePath)) {
-      return { value: filePath, disclosure: "relative" };
-    }
-    return { value: `<absolute:${basename(filePath)}>`, disclosure: "absolute_diagnostic" };
+  private redactStoragePath(filePath: string): { value: string; disclosure: PathDisclosure } {
+    return redactPath(filePath, this.homeDir);
   }
 
   // =============================================================================
@@ -791,10 +678,10 @@ export class ThoughtStorage {
     if (existsSync(filePath)) {
       const stats = lstatSync(filePath);
       if (stats.isDirectory()) {
-        throw new Error(`Cannot export to directory: ${this.redactPath(filePath).value}`);
+        throw new Error(`Cannot export to directory: ${this.redactStoragePath(filePath).value}`);
       }
       if (stats.isSymbolicLink()) {
-        throw new Error(`Cannot export to symlink: ${this.redactPath(filePath).value}`);
+        throw new Error(`Cannot export to symlink: ${this.redactStoragePath(filePath).value}`);
       }
     }
   }
@@ -802,10 +689,10 @@ export class ThoughtStorage {
   private ensureReadableFile(filePath: string, explicitImport: boolean): void {
     const stats = lstatSync(filePath);
     if (stats.isDirectory()) {
-      throw new Error(`Cannot import directory: ${this.redactPath(filePath).value}`);
+      throw new Error(`Cannot import directory: ${this.redactStoragePath(filePath).value}`);
     }
     if (explicitImport && stats.isSymbolicLink()) {
-      throw new Error(`Cannot import symlink: ${this.redactPath(filePath).value}`);
+      throw new Error(`Cannot import symlink: ${this.redactStoragePath(filePath).value}`);
     }
   }
 
@@ -851,9 +738,11 @@ export class ThoughtStorage {
 
     try {
       renameSync(filePath, backupPath);
-      console.log(`[pi-sequential-thinking] Backed up corrupted file to ${this.redactPath(backupPath).value}`);
+      console.log(`[pi-sequential-thinking] Backed up corrupted file to ${this.redactStoragePath(backupPath).value}`);
     } catch {
-      console.warn(`[pi-sequential-thinking] Could not backup corrupted file ${this.redactPath(filePath).value}`);
+      console.warn(
+        `[pi-sequential-thinking] Could not backup corrupted file ${this.redactStoragePath(filePath).value}`,
+      );
     }
   }
 }

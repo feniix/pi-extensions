@@ -75,7 +75,6 @@ Under the `pi-sequential-thinking` key:
 
 > Best practice: use `settings.json` for non-secret defaults only.
 > If you want a separate private override file, use `--seq-think-config-file` or `SEQ_THINK_CONFIG_FILE` to point to a custom JSON config file.
-> Legacy aliases `--seq-think-config` and `SEQ_THINK_CONFIG` are still accepted but deprecated.
 
 ### CLI Flags
 
@@ -96,10 +95,8 @@ Per-field precedence is:
 Custom config file discovery uses:
 
 1. `--seq-think-config-file`
-2. deprecated `--seq-think-config`
-3. `SEQ_THINK_CONFIG_FILE`
-4. deprecated `SEQ_THINK_CONFIG`
-5. settings files listed above
+2. `SEQ_THINK_CONFIG_FILE`
+3. settings files listed above
 
 ## Tools
 
@@ -207,7 +204,6 @@ Compatibility helper that generates a staged sequence for a topic and writes it 
 |------|-------------|---------|-------------|
 | `--seq-think-storage-dir` | `MCP_STORAGE_DIR` | `~/.mcp_sequential_thinking` | Storage directory for sessions |
 | `--seq-think-config-file` | `SEQ_THINK_CONFIG_FILE` | — | Custom JSON config file path |
-| `--seq-think-config` | `SEQ_THINK_CONFIG` | — | Deprecated alias for the config file path |
 | `--seq-think-max-bytes` | `SEQ_THINK_MAX_BYTES` | `51200` | Max output bytes |
 | `--seq-think-max-lines` | `SEQ_THINK_MAX_LINES` | `2000` | Max output lines |
 

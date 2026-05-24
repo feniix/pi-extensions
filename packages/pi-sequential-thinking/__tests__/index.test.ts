@@ -55,19 +55,19 @@ describe("pi-sequential-thinking", () => {
       expect.arrayContaining([
         "--seq-think-storage-dir",
         "--seq-think-config-file",
-        "--seq-think-config",
         "--seq-think-max-bytes",
         "--seq-think-max-lines",
       ]),
     );
   });
 
-  it("does not register command/args flags (native implementation)", () => {
+  it("does not register deprecated or command/args flags", () => {
     const mockPi = createMockPi();
     sequentialThinking(mockPi as unknown as ExtensionAPI);
 
     const flagNames = mockPi.registerFlag.mock.calls.map(([name]) => name);
     expect(flagNames).not.toContain("--seq-think-command");
     expect(flagNames).not.toContain("--seq-think-args");
+    expect(flagNames).not.toContain("--seq-think-config");
   });
 });
