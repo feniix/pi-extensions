@@ -51,6 +51,13 @@
       "mergeCommit": "568d0ef8b19650ce9e0a9f703cc0ffe2175db7cc",
       "ciRunId": 29266604083,
       "ciConclusion": "success"
+    },
+    {
+      "prNumber": 129,
+      "branch": "feat/agent-journal-provider-fetch-witness",
+      "mergeCommit": "2d451ee20fcf49819ac4c6f8195060d60929da6e",
+      "ciRunId": 29268120745,
+      "ciConclusion": "success"
     }
   ],
   "versions": [

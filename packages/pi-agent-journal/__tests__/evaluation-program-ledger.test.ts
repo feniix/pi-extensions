@@ -77,6 +77,13 @@ describe("Agent Journal evaluation program ledger", () => {
         ciRunId: 29266604083,
         ciConclusion: "success",
       },
+      {
+        prNumber: 129,
+        branch: "feat/agent-journal-provider-fetch-witness",
+        mergeCommit: "2d451ee20fcf49819ac4c6f8195060d60929da6e",
+        ciRunId: 29268120745,
+        ciConclusion: "success",
+      },
     ]);
   });
 
