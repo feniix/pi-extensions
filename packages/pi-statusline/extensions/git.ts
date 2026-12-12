@@ -39,7 +39,7 @@ export async function getGitSnapshot(
       ahead: Number(sync?.[1] ?? 0),
       behind: Number(sync?.[2] ?? 0),
       dirtyCount: status.stdout.match(/^[12u?] /gm)?.length ?? 0,
-      worktreeLabel: dir === common ? "main" : basename(detached ? root : branch),
+      worktreeLabel: dir === common ? null : basename(root),
     };
   } catch {
     return;

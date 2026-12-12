@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { codexAccountLabel } from "./account.js";
 import { defaults, loadStatuslineSettings } from "./config.js";
 import { stripAnsi } from "./format.js";
 import { monitorGit } from "./git.js";
@@ -7,12 +8,12 @@ import { resultUrl, targetsPR, watchPullRequests } from "./github.js";
 import { buildLines } from "./lines.js";
 import { createRenderScheduler } from "./render-scheduler.js";
 import { contextDetails, createUsageTracker, formatUsageLabel, getModelLabel, getThinkingLabel } from "./session.js";
-import { createInitialState, getActivityLabel } from "./state.js";
-import type { ActivityPhase, AssistantUsageLike, CommandLike, GitSnapshot, StatuslineSettings } from "./types.js";
+import { createInitialState } from "./state.js";
+import type { AssistantUsageLike, CommandLike, GitSnapshot, StatuslineSettings } from "./types.js";
 import { createUiOnlyHandler } from "./ui-mode.js";
 
 export { buildLines, getBranchLabel, getDirtyLabel, getWorktreeLabel } from "./lines.js";
-export { createInitialGitSnapshot, createInitialState, getActivityLabel } from "./state.js";
+export { createInitialGitSnapshot, createInitialState } from "./state.js";
 
 const FOOTER_RENDER_THROTTLE_MS = 100;
 const READ_ONLY_TOOLS = new Set(["read", "ls", "grep", "find", "fffind", "ffgrep", "statusline"]);
@@ -20,7 +21,6 @@ const STALE_EXTENSION_CONTEXT_MESSAGE = "This extension ctx is stale after sessi
 
 type DynamicCtx = Pick<ExtensionContext, "model" | "sessionManager" | "getContextUsage" | "hasUI" | "mode">;
 type SkillToolEvent = { args?: { skill?: string }; tool_input?: { skill?: string } };
-type AssistantMessageEventLike = { type?: string };
 type AssistantMessageLike = { role?: string; usage?: AssistantUsageLike };
 
 function isStaleExtensionContextError(error: unknown): boolean {
@@ -60,30 +60,12 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   let settings: StatuslineSettings = defaults;
   let footerCwd = "";
   let sessionEpoch = 0;
+  let identityVersion = 0;
+  // Footer only: never include account details in the model-callable tool.
+  let accountLabel: string | undefined;
   let statuslineToolRegistered = false;
-  let promptDepth = 0;
-  const activeTools = new Map<string, { name: string; trackPR: boolean }>();
+  const prCalls = new Set<string>();
   const usageTracker = createUsageTracker();
-
-  const updateActivity = (
-    phase: ActivityPhase,
-    activeToolName = state.activeToolName,
-    activeToolCount = state.activeToolCount,
-  ) => {
-    state = {
-      ...state,
-      activityPhase: phase,
-      activeToolName,
-      activeToolCount,
-      activityLabel:
-        promptDepth > 0 ? "Act: waiting for user" : getActivityLabel(phase, activeToolName, activeToolCount),
-    };
-  };
-
-  const updateToolActivity = () => {
-    const toolName = [...activeTools.values()].at(-1)?.name ?? null;
-    updateActivity(activeTools.size > 0 ? "tool" : "running", toolName, activeTools.size);
-  };
 
   const updateLiveUsage = (message?: AssistantMessageLike) => {
     if (message?.role !== "assistant" || !message.usage) {
@@ -154,6 +136,16 @@ export default function statuslineExtension(pi: ExtensionAPI) {
 
   const rerenderFooter = (immediate = false) => footerRenderScheduler.rerender(immediate);
 
+  const refreshAccount = async (registry: ExtensionContext["modelRegistry"] | undefined) => {
+    const version = ++identityVersion;
+    accountLabel = undefined;
+    if (!settings.showProvider || state.provider !== "openai-codex" || !registry) return;
+    const label = await codexAccountLabel(registry);
+    if (version !== identityVersion) return;
+    accountLabel = label;
+    rerenderFooter(true);
+  };
+
   const refreshDynamicFooter = (ctx: DynamicCtx, immediate = false) => {
     refreshDynamicState(ctx);
     if (ctx.hasUI) {
@@ -170,8 +162,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     pi.registerTool({
       name: "statusline",
       label: "Statusline",
-      description:
-        "Show the current status line with model, thinking effort, context, git info, token counts, and live activity",
+      description: "Show the current status line with model, thinking effort, context, git info, and token counts",
       parameters: Type.Object({}),
       async execute(_toolCallId, _params, _signal, _onUpdate, ctx: ExtensionContext) {
         const unavailable = () => ({
@@ -221,6 +212,8 @@ export default function statuslineExtension(pi: ExtensionAPI) {
 
   pi.on("session_start", async (_event, ctx) => {
     const epoch = ++sessionEpoch;
+    identityVersion++;
+    accountLabel = undefined;
     const cwd = ctx.cwd;
     const hasUI = ctx.hasUI;
     const mode = ctx.mode;
@@ -229,8 +222,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     state = createInitialState();
     settings = defaults;
     usageTracker.clear();
-    promptDepth = 0;
-    activeTools.clear();
+    prCalls.clear();
     footerCwd = cwd;
     git?.stop();
     git = undefined;
@@ -250,6 +242,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
       monitor.start();
     }
     const usage = mode === "tui" ? usageTracker.read(ctx.sessionManager) : undefined;
+    const registry = mode === "tui" && state.provider === "openai-codex" ? ctx.modelRegistry : undefined;
     const loadedSettings = await loadStatuslineSettings(cwd);
     if (epoch !== sessionEpoch) {
       return;
@@ -280,7 +273,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
         render(width: number): string[] {
           return buildLines(
             footerCwd,
-            displayedState(),
+            { ...displayedState(), accountLabel: state.provider === "openai-codex" ? accountLabel : undefined },
             state.gitSnapshot.branch,
             width,
             settings.palette,
@@ -291,10 +284,13 @@ export default function statuslineExtension(pi: ExtensionAPI) {
         },
       };
     });
+    await refreshAccount(registry);
   });
 
   pi.on("session_shutdown", async () => {
     sessionEpoch += 1;
+    identityVersion++;
+    accountLabel = undefined;
     git?.stop();
     git = undefined;
     pulls?.stop();
@@ -302,30 +298,11 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     footerRenderScheduler.clear();
     footerCwd = "";
     usageTracker.clear();
-    promptDepth = 0;
-    activeTools.clear();
+    prCalls.clear();
   });
-
-  pi.on(
-    "ui_prompt_start",
-    createUiOnlyHandler(async (_event, ctx) => {
-      promptDepth += 1;
-      updateActivity(state.activityPhase);
-      refreshDynamicFooter(ctx, true);
-    }),
-  );
-  pi.on(
-    "ui_prompt_end",
-    createUiOnlyHandler(async (_event, ctx) => {
-      promptDepth = Math.max(0, promptDepth - 1);
-      updateActivity(state.activityPhase);
-      refreshDynamicFooter(ctx, true);
-    }),
-  );
 
   const handleUiInput = createUiOnlyHandler(async (event: { text: string }, ctx: DynamicCtx) => {
     clearLiveUsage();
-    updateActivity("queued", null, 0);
     refreshDynamicFooter(ctx, true);
 
     const skillName = extractSkillName(event.text, pi.getCommands() as CommandLike[]);
@@ -346,8 +323,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     "agent_start",
     createUiOnlyHandler(async (_event, ctx) => {
       clearLiveUsage();
-      activeTools.clear();
-      updateActivity("running", null, 0);
+      prCalls.clear();
       refreshDynamicFooter(ctx, true);
     }),
   );
@@ -355,7 +331,6 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   pi.on(
     "turn_start",
     createUiOnlyHandler(async (_event, ctx) => {
-      updateActivity("thinking", null, state.activeToolCount);
       refreshDynamicFooter(ctx, true);
     }),
   );
@@ -364,11 +339,6 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     "message_start",
     createUiOnlyHandler(async (event, ctx) => {
       updateLiveUsage((event as { message?: AssistantMessageLike }).message);
-
-      const message = (event as { message?: AssistantMessageLike }).message;
-      if (message?.role === "assistant") {
-        updateActivity("responding", null, state.activeToolCount);
-      }
 
       refreshDynamicFooter(ctx, true);
     }),
@@ -379,14 +349,6 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     createUiOnlyHandler(async (event, ctx) => {
       updateLiveUsage((event as { message?: AssistantMessageLike }).message);
 
-      const assistantMessageEvent = (event as { assistantMessageEvent?: AssistantMessageEventLike })
-        .assistantMessageEvent;
-      if (assistantMessageEvent?.type?.startsWith("thinking")) {
-        updateActivity("thinking", null, state.activeToolCount);
-      } else {
-        updateActivity("responding", null, state.activeToolCount);
-      }
-
       refreshDynamicFooter(ctx);
     }),
   );
@@ -395,7 +357,6 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     "message_end",
     createUiOnlyHandler(async (event, ctx) => {
       usageTracker.finish(event.message, ctx.sessionManager);
-      updateActivity(state.activeToolCount > 0 ? "tool" : "running", state.activeToolName, state.activeToolCount);
       refreshDynamicFooter(ctx, true);
     }),
   );
@@ -403,13 +364,9 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   pi.on(
     "tool_execution_start",
     createUiOnlyHandler(async (event, ctx) => {
-      activeTools.set(event.toolCallId, {
-        name: event.toolName,
-        trackPR: Boolean(
-          pulls && settings.trackSessionPullRequest && event.toolName === "bash" && targetsPR(event.args?.command),
-        ),
-      });
-      updateToolActivity();
+      if (pulls && settings.trackSessionPullRequest && event.toolName === "bash" && targetsPR(event.args?.command)) {
+        prCalls.add(event.toolCallId);
+      }
       refreshDynamicFooter(ctx, true);
 
       if (event.toolName !== "Skill" && event.toolName !== "skill") {
@@ -426,29 +383,14 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   );
 
   pi.on(
-    "tool_execution_update",
-    createUiOnlyHandler(async (event, ctx) => {
-      if (!activeTools.has(event.toolCallId)) {
-        return;
-      }
-      updateToolActivity();
-      refreshDynamicFooter(ctx);
-    }),
-  );
-
-  pi.on(
     "tool_execution_end",
     createUiOnlyHandler(async (event, ctx) => {
-      const tool = activeTools.get(event.toolCallId);
-      if (!tool) return;
-      activeTools.delete(event.toolCallId);
-      if (tool.trackPR && event.isError === false) {
+      if (prCalls.delete(event.toolCallId) && event.isError === false) {
         const url = resultUrl(event.result);
         if (url) pulls?.track(url);
       }
-      updateToolActivity();
       refreshDynamicFooter(ctx, true);
-      if (!READ_ONLY_TOOLS.has(tool.name)) void git?.refresh();
+      if (!READ_ONLY_TOOLS.has(event.toolName)) void git?.refresh();
     }),
   );
 
@@ -456,8 +398,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     "agent_end",
     createUiOnlyHandler(async (_event, ctx) => {
       clearLiveUsage();
-      activeTools.clear();
-      updateActivity("running", null, 0);
+      prCalls.clear();
       refreshDynamicFooter(ctx, true);
       void git?.refresh();
     }),
@@ -467,8 +408,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     "agent_settled",
     createUiOnlyHandler(async (_event, ctx) => {
       clearLiveUsage();
-      activeTools.clear();
-      updateActivity("idle", null, 0);
+      prCalls.clear();
       refreshDynamicFooter(ctx, true);
     }),
   );
@@ -476,7 +416,10 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   pi.on(
     "model_select",
     createUiOnlyHandler(async (_event, ctx) => {
-      refreshDynamicFooter(ctx, true);
+      refreshDynamicState(ctx);
+      const ready = refreshAccount(state.provider === "openai-codex" ? ctx.modelRegistry : undefined);
+      rerenderFooter(true);
+      await ready;
     }),
   );
 

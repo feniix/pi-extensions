@@ -6,11 +6,37 @@ const retention = 30 * interval;
 const pullUrl = /^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/([1-9]\d*)$/;
 
 export function targetsPR(command: unknown) {
-  return (
-    typeof command === "string" &&
-    /^\s*gh\s+pr\s+(?:create|view|merge|ready|edit|checks|comment|review|reopen|close)(?:\s|$)/.test(command) &&
-    !/[;&|`\n]/.test(command.trim())
-  );
+  if (typeof command !== "string") return false;
+  // Inspect command positions only. Never evaluate shell text or expand substitutions.
+  const pr = /gh[ \t]+pr[ \t]+(?:create|view|merge|ready|edit|checks|comment|review|reopen|close)(?=$|[\s;&|)<>])/y;
+  let start = true;
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (ch === "\\" && quote !== "'") {
+      if (command[++i] !== "\n") start = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === " " || ch === "\t") continue;
+    if (ch === "#" && (start || /\s/.test(command[i - 1]))) {
+      i = command.indexOf("\n", i);
+      if (i < 0) break;
+      start = true;
+      continue;
+    }
+    if (start && ch === "g") {
+      pr.lastIndex = i;
+      if (pr.test(command)) return true;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") quote = ch;
+    start = ";\n|(".includes(ch) || command.startsWith("&&", i);
+    if (ch === "&" && start) i++;
+  }
+  return false;
 }
 
 export function resultUrl(result: { content?: { type: string; text?: string }[] } | undefined) {
@@ -19,7 +45,8 @@ export function resultUrl(result: { content?: { type: string; text?: string }[] 
     .filter((item) => item.type === "text")
     .map((item) => item.text)
     .join("\n");
-  return text.match(/(?<![\w/])https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/[1-9]\d*(?=$|[\s),>\]])/g)?.at(-1);
+  const urls = new Set(text.match(/(?<![\w/])https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/[1-9]\d*(?=$|[\s),>\]])/g));
+  return urls.size === 1 ? urls.values().next().value : undefined;
 }
 
 async function lookup(
@@ -78,6 +105,7 @@ export function watchPullRequests(pi: ExtensionAPI, cwd: string, render: () => v
   let pending: Promise<void> | undefined;
   let version = 0;
   let tracked: SessionPR | undefined;
+  let candidate: SessionPR | undefined;
   function remember(session: SessionPR, pr: PullRequest) {
     session.pr = pr;
     session.endedAt = pr.state === "OPEN" ? undefined : (session.endedAt ?? Date.now());
@@ -88,7 +116,13 @@ export function watchPullRequests(pi: ExtensionAPI, cwd: string, render: () => v
     session.due = Date.now() + interval;
     session.pending = lookup(pi, cwd, controller.signal, session.url).then((pr) => {
       session.pending = undefined;
-      if (session !== tracked || controller.signal.aborted || pr?.url !== session.url) return;
+      if (controller.signal.aborted) return;
+      // Keep the previous confirmed PR visible until the latest candidate validates.
+      if (session === candidate) {
+        candidate = undefined;
+        if (pr?.url === session.url) tracked = session;
+      }
+      if (session !== tracked || pr?.url !== session.url) return;
       remember(session, pr);
       if (branchPR?.url === session.url) branchPR = pr;
       render();
@@ -105,8 +139,9 @@ export function watchPullRequests(pi: ExtensionAPI, cwd: string, render: () => v
     invalidate,
     track(target: string) {
       if (controller.signal.aborted) return;
-      if (tracked?.url !== target) tracked = { url: target, due: 0 };
-      resolveSession(tracked);
+      if (candidate?.url === target) return;
+      candidate = tracked?.url === target ? tracked : { url: target, due: 0 };
+      resolveSession(candidate);
     },
     update(git: GitSnapshot) {
       const next = git.root && git.branch && !git.detached ? `${git.root}\0${git.branch}` : "";
@@ -125,7 +160,7 @@ export function watchPullRequests(pi: ExtensionAPI, cwd: string, render: () => v
         render();
       });
     },
-    read: () => Promise.all([pending, tracked?.pending]),
+    read: () => Promise.all([pending, tracked?.pending, candidate?.pending]),
     current(git: GitSnapshot) {
       if (branchPR && (branchPR.state === "OPEN" || (git.head && branchPR.head === git.head))) return branchPR;
       if (tracked?.pr && (tracked.endedAt === undefined || Date.now() - tracked.endedAt < retention))

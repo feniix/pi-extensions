@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { formatCompactNumber, formatModelLabel, formatTokenPair } from "./format.js";
 import type {
   AssistantUsageLike,
@@ -139,7 +140,7 @@ export function getTokenLabel(
 }
 
 export function getThinkingLabel(thinkingLevel?: string): string {
-  return `Thinking: ${thinkingLevel || "off"}`;
+  return thinkingLevel?.trim() ? `Thinking: ${thinkingLevel}` : "";
 }
 
 export function contextDetails(contextUsage: ContextUsageLike | undefined, model?: MinimalModel) {
@@ -175,7 +176,10 @@ export function getRepoFallbackLabel(cwd: string): string {
 }
 
 export function getCwdLabel(cwd: string): string {
-  return `cwd: ${cwd || "n/a"}`;
+  const home = homedir();
+  const path =
+    cwd === home || cwd.startsWith(`${home}/`) || cwd.startsWith(`${home}\\`) ? `~${cwd.slice(home.length)}` : cwd;
+  return `cwd: ${path || "n/a"}`;
 }
 
 export function formatContextWindowSummary(model?: MinimalModel): string {

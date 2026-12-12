@@ -18,7 +18,7 @@ it("reads sync, linked checkout and changed paths in two local commands", async 
     ahead: 2,
     behind: 1,
     dirtyCount: 4,
-    worktreeLabel: "test",
+    worktreeLabel: "repo-feature",
   });
   expect(exec).toHaveBeenCalledTimes(2);
   expect(exec.mock.calls[1][1]).toEqual(expect.arrayContaining(["--no-optional-locks", "--porcelain=v2", "--branch"]));
@@ -33,7 +33,7 @@ it.each([
     .mockResolvedValueOnce(ok(`# branch.oid ${oid}\n# branch.head ${branch}\n`));
   expect(await getGitSnapshot({ exec }, "/repo")).toMatchObject({
     branch: label,
-    worktreeLabel: "main",
+    worktreeLabel: null,
     dirtyCount: 0,
   });
 });

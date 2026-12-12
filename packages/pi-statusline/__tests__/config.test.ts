@@ -104,12 +104,12 @@ describe("pi-statusline config helpers", () => {
   it("resolves project palette overrides over global and default values", () => {
     const palette = resolvePalette(
       { palette: { model: "#111111", repo: "#222222" } },
-      { palette: { repo: "#333333", activity: "#444444" } },
+      { palette: { repo: "#333333", cost: "#444444" } },
     );
 
     expect(palette.model).toBe("#111111");
     expect(palette.repo).toBe("#333333");
-    expect(palette.activity).toBe("#444444");
+    expect(palette.cost).toBe("#444444");
     expect(palette.thinking).toBe(defaultPalette.thinking);
   });
 
@@ -133,14 +133,14 @@ describe("pi-statusline config helpers", () => {
     );
     await writeFile(
       join(cwd, ".pi", "settings.json"),
-      JSON.stringify({ "pi-statusline": { palette: { repo: "#333333", activity: "#444444" } } }),
+      JSON.stringify({ "pi-statusline": { palette: { repo: "#333333", cost: "#444444" } } }),
     );
 
     const palette = await loadStatuslinePalette(cwd, homeDir);
 
     expect(palette.model).toBe("#111111");
     expect(palette.repo).toBe("#333333");
-    expect(palette.activity).toBe("#444444");
+    expect(palette.cost).toBe("#444444");
   });
 
   it("ignores invalid settings and warns once per bad file", async () => {
@@ -154,13 +154,13 @@ describe("pi-statusline config helpers", () => {
     await writeFile(join(homeDir, ".pi", "agent", "settings.json"), "{not-json");
     await writeFile(
       join(cwd, ".pi", "settings.json"),
-      JSON.stringify({ "pi-statusline": { palette: { model: "bad", activity: "#444444" } } }),
+      JSON.stringify({ "pi-statusline": { palette: { model: "bad", cost: "#444444" } } }),
     );
 
     const palette = await loadStatuslinePalette(cwd, homeDir);
 
     expect(palette.model).toBe(defaultPalette.model);
-    expect(palette.activity).toBe("#444444");
+    expect(palette.cost).toBe("#444444");
     expect(warnSpy).toHaveBeenCalledTimes(1);
   });
 });

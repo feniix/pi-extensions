@@ -39,10 +39,10 @@ describe("pi-statusline runtime helpers", () => {
       repoName: null,
       branch: null,
       dirtyCount: 0,
-      worktreeLabel: "no git",
+      worktreeLabel: null,
     });
     expect(createInitialState().modelLabel).toBe("Model: none");
-    expect(createInitialState().activityLabel).toBe("Act: idle");
+    expect(createInitialState()).not.toHaveProperty("activityLabel");
     expect(getBranchLabel("main")).toBe("⎇ main");
     expect(getBranchLabel(null)).toBe("⎇ no git");
     expect(getWorktreeLabel("feature")).toBe("𖠰 feature");
@@ -58,9 +58,8 @@ describe("pi-statusline runtime helpers", () => {
         thinkingLabel: "Thinking: medium",
         contextLabel: "Ctx: 10.0%",
         tokenLabel: "↑1.0k/↓2.0k",
-        gitSnapshot: { repoName: "project", branch: "main", dirtyCount: 3, worktreeLabel: "main" },
+        gitSnapshot: { repoName: "project", branch: "main", dirtyCount: 3, worktreeLabel: null },
         lastSkill: "release",
-        activityLabel: "Act: responding",
       },
       "main",
       30,
@@ -484,7 +483,7 @@ describe("pi-statusline extension runtime", () => {
     expect(result.content[0]?.text).toContain("unavailable in non-UI sessions");
   });
 
-  it("tracks activity and live token usage during tool execution", async () => {
+  it("reports live usage without duplicating activity during tool execution", async () => {
     const mockPi = createMockPi();
     statuslineExtension(mockPi as unknown as ExtensionAPI);
 
@@ -524,7 +523,7 @@ describe("pi-statusline extension runtime", () => {
 
     const text = stripAnsi(result.content[0]?.text ?? "");
     expect(text).toContain("Skill: release");
-    expect(text).toContain("Act: bash");
+    expect(text).not.toContain("Act:");
     expect(text).toContain("↑135/↓54");
   });
 });

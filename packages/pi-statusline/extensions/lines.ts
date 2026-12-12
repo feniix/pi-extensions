@@ -13,15 +13,15 @@ type StatuslineInput = {
   cwdLabel: string;
   worktreeLabel: string;
   skillLabel: string;
-  activityLabel: string;
 };
 
 export function getBranchLabel(branch: string | null | undefined): string {
   return `⎇ ${branch || "no git"}`;
 }
 
-export function getWorktreeLabel(worktreeLabel: string): string {
-  return `𖠰 ${worktreeLabel || "no git"}`;
+export function getWorktreeLabel(directory: string | null, branch?: string | null): string {
+  if (!directory) return "";
+  return directory === branch ? "𖠰" : `𖠰 ${directory}`;
 }
 
 export function getDirtyLabel(dirtyCount: number): string {
@@ -44,22 +44,24 @@ export function buildLines(
     modelLabel: state.modelLabel,
     thinkingLabel: state.thinkingLabel,
     contextLabel: state.contextLabel,
-    branchLabel: getBranchLabel(branchLabel) + sync,
+    branchLabel: getBranchLabel(branchLabel),
     dirtyLabel: getDirtyLabel(state.gitSnapshot.dirtyCount),
     tokenLabel: state.tokenLabel,
     repoLabel: state.gitSnapshot.repoName || getRepoFallbackLabel(cwd),
     cwdLabel: getCwdLabel(cwd),
-    worktreeLabel: getWorktreeLabel(state.gitSnapshot.worktreeLabel),
-    skillLabel: `Skill: ${state.lastSkill || "none"}`,
-    activityLabel: state.activityLabel,
+    worktreeLabel: getWorktreeLabel(state.gitSnapshot.worktreeLabel, state.gitSnapshot.detached ? null : branchLabel),
+    skillLabel: state.lastSkill ? `Skill: ${state.lastSkill}` : "",
   };
 
   return buildStatusLines(
     {
       ...input,
+      syncLabel: sync,
+      atRoot: cwd === state.gitSnapshot.root,
       pr: state.pr,
       expanded: state.expanded,
       provider: settings?.showProvider ? state.provider : undefined,
+      accountLabel: settings?.showProvider ? state.accountLabel : undefined,
       hasGit: Boolean(state.gitSnapshot.repoName || branchLabel),
       warning: state.warning,
       costLabel: state.costLabel,

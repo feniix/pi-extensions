@@ -38,7 +38,8 @@ export default function terminalSmokeHelper(pi: ExtensionAPI) {
       });
       execFileSync("stty", ["cols", String(width), "rows", "30"], { stdio: [0, "ignore", "pipe"] });
       await resized;
-      ctx.ui.setStatus("00-width", `W${process.stdout.columns}`);
+      // The resize acknowledgement must survive dropped footer statuses.
+      ctx.ui.setWidget("smoke-width", [`W${process.stdout.columns}`]);
     },
   });
   pi.registerCommand("smoke-status", {
@@ -64,7 +65,7 @@ export default function terminalSmokeHelper(pi: ExtensionAPI) {
   pi.registerCommand("smoke-prompt", {
     description: "Open a real extension confirmation prompt",
     handler: async (_args, ctx) => {
-      await ctx.ui.confirm("SMOKE CONFIRM", "Inspect waiting activity, then dismiss.");
+      await ctx.ui.confirm("SMOKE CONFIRM", "Inspect the footer, then dismiss.");
     },
   });
   pi.registerCommand("smoke-thinking", {

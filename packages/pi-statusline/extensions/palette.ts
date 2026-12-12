@@ -13,7 +13,6 @@ export const defaultPalette: StatuslinePalette = {
   separators: "#D7D7D7",
   cwd: "#87AFFF",
   worktree: "#005FD7",
-  activity: "#5FAF00",
   provider: "#D7875F",
   warning: "#D75F5F",
   cost: "#5FAF00",
@@ -22,4 +21,4 @@ export const defaultPalette: StatuslinePalette = {
   closed: "#5F5F5F",
 };
 
-export const claudePalette = { ...defaultPalette, branch: "#875F87", separators: "#5F5F5F" };
+export const claudePalette = { ...defaultPalette, branch: "#875F87", separators: "#5F5F5F", provider: "#5F87AF" };

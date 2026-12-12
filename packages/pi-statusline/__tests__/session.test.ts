@@ -1,8 +1,10 @@
+import { homedir } from "node:os";
 import { describe, expect, it, vi } from "vitest";
 import {
   createUsageTracker,
   formatUsageLabel,
   getContextLabel,
+  getCwdLabel,
   getThinkingLabel,
   getTokenLabel,
   getTokenTotals,
@@ -147,6 +149,13 @@ describe("pi-statusline session helpers", () => {
 
   it("formats thinking label", () => {
     expect(getThinkingLabel("medium")).toBe("Thinking: medium");
-    expect(getThinkingLabel()).toBe("Thinking: off");
+    expect(getThinkingLabel()).toBe("");
+    expect(getThinkingLabel("off")).toBe("Thinking: off");
+  });
+  it("abbreviates only the home directory and its descendants", () => {
+    const home = homedir();
+    expect(getCwdLabel(home)).toBe("cwd: ~");
+    expect(getCwdLabel(`${home}/src/foo`)).toBe("cwd: ~/src/foo");
+    expect(getCwdLabel(`${home}2/src`)).toBe(`cwd: ${home}2/src`);
   });
 });

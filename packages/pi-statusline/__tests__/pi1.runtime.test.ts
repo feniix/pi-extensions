@@ -21,6 +21,7 @@ async function setup(mode: "tui" | "rpc" | "print" | "json" = "tui", cwd = "/tmp
     hasUI: mode === "tui" || mode === "rpc",
     cwd,
     model: { id: "opus", contextWindow: 1000000, provider: "test" },
+    modelRegistry: { getApiKeyForProvider: vi.fn<(provider: string) => Promise<string | undefined>>() },
     sessionManager: {
       getBranch: vi.fn<() => SessionEntryLike[]>(() => []),
       getLeafId: vi.fn(() => "root"),
@@ -54,6 +55,96 @@ async function setup(mode: "tui" | "rpc" | "print" | "json" = "tui", cwd = "/tmp
 }
 
 const url = "https://github.com/example/project/pull/142";
+
+function fabricatedLogin(email?: string, plan?: string) {
+  const payload = JSON.stringify({
+    "https://api.openai.com/profile": { email },
+    "https://api.openai.com/auth": { chatgpt_plan_type: plan },
+  });
+  return `fake.${Buffer.from(payload).toString("base64url")}.fake`;
+}
+describe("Codex identity", () => {
+  it("reads once at startup and on model changes, never when rendering or reporting to the model", async () => {
+    const { ctx, emit, text, pi } = await setup();
+    const read = ctx.modelRegistry.getApiKeyForProvider;
+    expect(read).not.toHaveBeenCalled();
+    ctx.model.provider = "openai-codex";
+    read.mockImplementation(async () => fabricatedLogin("dev@example.com", "plus"));
+    await emit("session_start");
+    expect(text()).toContain("Acct: dev@example.com (Plus) | cwd:");
+    expect(text()).not.toContain("Provider:");
+    await emit("session_tree");
+    expect(text()).toContain("Acct: dev@example.com (Plus)");
+    const result = await pi.registerTool.mock.calls[0][0].execute("snapshot", {}, undefined, undefined, ctx);
+    expect(result.content[0].text).toContain("Provider: openai-codex");
+    expect(result.content[0].text).not.toContain("dev@example.com");
+    expect(read).toHaveBeenCalledExactlyOnceWith("openai-codex");
+    read.mockImplementation(async () => fabricatedLogin("other@example.com"));
+    await emit("model_select");
+    expect(text()).toContain("Acct: other@example.com | cwd:");
+    ctx.model.provider = "other";
+    await emit("model_select");
+    expect(text()).toContain("Provider: other");
+    expect(text()).not.toContain("Acct:");
+    expect(read).toHaveBeenCalledTimes(2);
+    await emit("session_shutdown");
+  });
+  it("clears stale identities and falls back silently on missing, malformed or unsafe claims", async () => {
+    const { ctx, emit, text } = await setup();
+    ctx.model.provider = "openai-codex";
+    const read = ctx.modelRegistry.getApiKeyForProvider;
+    read
+      .mockImplementationOnce(async () => fabricatedLogin("dev@example.com", "team"))
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce("not-a-jwt")
+      .mockResolvedValueOnce("fake.bm90LWpzb24.fake")
+      .mockImplementationOnce(async () => fabricatedLogin(undefined, "pro"))
+      .mockImplementationOnce(async () => fabricatedLogin("bad@example.com\x1b[0m"));
+    await emit("model_select");
+    expect(text()).toContain("Acct: dev@example.com (Team)");
+    for (let i = 0; i < 6; i++) {
+      await emit("model_select");
+      expect(text()).toContain("Provider: openai-codex");
+      expect(text()).not.toContain("Acct:");
+    }
+    await emit("session_shutdown");
+  });
+  it("rejects a late account after selecting another model", async () => {
+    const { ctx, emit, text } = await setup();
+    ctx.model.provider = "openai-codex";
+    let finish!: (value: string) => void;
+    ctx.modelRegistry.getApiKeyForProvider.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const pending = emit("model_select");
+    ctx.model.provider = "another";
+    await emit("model_select");
+    finish(fabricatedLogin("late@example.com"));
+    await pending;
+    ctx.model.provider = "openai-codex";
+    await emit("session_tree");
+    expect(text()).toContain("Provider: openai-codex");
+    expect(text()).not.toContain("Acct:");
+    await emit("session_shutdown");
+  });
+  it("skips lookup and hides both labels when showProvider is false", async ({ onTestFinished }) => {
+    const cwd = await mkdtemp(join(tmpdir(), "pi-statusline-hidden-"));
+    onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+    await mkdir(join(cwd, ".pi"));
+    await writeFile(join(cwd, ".pi", "settings.json"), JSON.stringify({ "pi-statusline": { showProvider: false } }));
+    const { ctx, emit, text } = await setup("tui", cwd);
+    ctx.model.provider = "openai-codex";
+    await emit("session_start");
+    await emit("model_select");
+    expect(ctx.modelRegistry.getApiKeyForProvider).not.toHaveBeenCalled();
+    expect(text()).not.toMatch(/Acct:|Provider:/);
+    await emit("session_shutdown");
+  });
+});
 const pr = { number: 142, url, state: "OPEN", headRefName: "feature", headRefOid: "abc" };
 const ok = (stdout: string) => ({ code: 0, stdout, stderr: "", killed: false });
 async function withGithub(options: Record<string, boolean> = {}) {
@@ -180,25 +271,35 @@ describe("PR footer", () => {
     const { raw, text, gh, git, emit, close } = await withGithub();
     onTestFinished(close);
     const other = { ...pr, number: 7, url: "https://github.com/example/project/pull/7", headRefName: "fix" };
-    const run = async (command: string, isError = false) => {
+    const run = async (command: string, isError = false, output = other.url) => {
       const event = { toolName: "bash", toolCallId: "b" };
       await emit("tool_execution_start", { ...event, args: { command } });
       await emit("tool_execution_end", {
         ...event,
         isError,
-        result: { content: [{ type: "text", text: `${url}\n${other.url}\n` }] },
+        result: { content: [{ type: "text", text: output }] },
       });
       await vi.advanceTimersByTimeAsync(0);
     };
     await run("gh pr list");
     await run("echo gh pr create");
+    await run("echo 'test; gh pr create'");
+    await run('echo "a && gh pr merge"');
+    await run("true # ; gh pr view");
+    await run("gh pr view 142; gh pr view 7", false, `${url}\n${other.url}`);
     await run("gh pr view", true);
     expect(gh).toHaveBeenCalledTimes(1);
     gh.mockImplementation(async (args) => (args.includes(other.url) ? ok(JSON.stringify(other)) : ok("{}")));
-    await run("gh pr create");
+    await run("cd ../wt && gh pr create", false, `${other.url}\n${other.url}`);
     expect(text()).toContain("PR #142");
     git.branch = "main";
     await vi.advanceTimersByTimeAsync(5000);
+    expect(text()).toContain("PR #7 (fix)");
+    await run("gh pr view 142", true, url);
+    await run("gh pr view 7; gh pr view 142", false, `${other.url}\n${url}`);
+    expect(text()).toContain("PR #7 (fix)");
+    gh.mockRejectedValueOnce(new Error("could not confirm PR"));
+    await run("gh pr view 142", false, url);
     expect(text()).toContain("PR #7 (fix)");
     expect(raw()).toContain("PR #7\x1b]8;;\x1b\\ (fix)");
     other.state = "CLOSED";
@@ -223,9 +324,10 @@ describe("PR footer", () => {
     onTestFinished(close);
     const open = `\x1b]8;;${url}\x1b\\`;
     const end = "\x1b]8;;\x1b\\";
-    expect(raw().split("\n")[1]).toBe(`⎇ feature | dirty: +0 | ${open}PR #142${end} | 𖠰 main`);
-    expect(raw(29).replaceAll("\x1b[0m", "")).toContain(`${open}PR...${end}`);
-    expect(raw(20)).not.toContain(open);
+    expect(raw().split("\n")[1]).toBe(`⎇ feature | dirty: +0 | ${open}PR #142${end}`);
+    expect(raw(29)).toContain(`${open}PR #142${end}`);
+    expect(raw(20)).toContain(`${open}PR #142${end}`);
+    expect(raw(0)).not.toContain(open);
     const result = await pi.registerTool.mock.calls[0][0].execute("test", {}, undefined, undefined, ctx);
     expect(result.content[0].text).toBe(text());
     expect(result.content[0].text).not.toContain("\x1b");
@@ -391,17 +493,19 @@ describe("pi 1.x statusline lifecycle", () => {
     await emit("tool_execution_start", { toolCallId: "a", toolName: "read" });
     expect(text()).toContain("↑125/↓49");
   });
-  it("keeps live extension statuses and activity visible ahead of long paths", async () => {
+  it("keeps sorted extension statuses last and drops them before identity and skill", async () => {
     const { ctx, emit, text, statuses } = await setup();
-    ctx.cwd = `/tmp/${"long".repeat(50)}`;
+    ctx.cwd = `/tmp/${"long".repeat(10)}/project/lib`;
     await emit("session_start");
+    await emit("input", { text: "/skill:tdd" });
     statuses.set("z", "\u001B[31mMemory ready\u001B[0m");
     statuses.set("a", "Review running");
-    const narrow = text(80);
+    expect(text()).toContain("Skill: tdd | Review running | Memory ready");
+    const narrow = text(53);
     expect(narrow).toContain("Ctx: 12.0%");
-    expect(narrow).toContain("Act: idle");
-    expect(narrow).toContain("Review running | Memory ready");
-    for (const line of narrow.split("\n")) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
+    expect(narrow).not.toMatch(/Review running|Memory ready|Act:/);
+    expect(narrow).toContain("Provider: test | cwd: …/project/lib | Skill: tdd");
+    for (const line of narrow.split("\n")) expect(visibleWidth(line)).toBeLessThanOrEqual(53);
     statuses.delete("a");
     expect(text()).not.toContain("Review running");
   });
@@ -450,42 +554,22 @@ describe("pi 1.x statusline lifecycle", () => {
     await emit("session_tree");
     expect(text()).toContain("Ctx: 3.0%");
   });
-  it("tracks parallel and nested calls by identity rather than naming a finished call", async () => {
-    const { emit, text } = await setup();
+  it("omits unused fields and leaves progress and prompts to Pi", async () => {
+    const { emit, text, pi } = await setup();
+    pi.getThinkingLevel.mockReturnValue("");
+    await emit("agent_start");
+    expect(text()).not.toMatch(/Thinking:|Act:|Skill:| \| {2}\| /);
+    expect(pi.on.mock.calls.map(([name]) => name)).not.toContain("ui_prompt_start");
+    pi.getThinkingLevel.mockReturnValue("off");
+    await emit("thinking_level_select");
+    expect(text()).toContain("Thinking: off");
     await emit("tool_execution_start", { toolCallId: "a", toolName: "codemode" });
     await emit("tool_execution_start", { toolCallId: "a/1", parentToolCallId: "a", toolName: "read" });
-    await emit("tool_execution_start", { toolCallId: "b", toolName: "bash" });
-    await emit("tool_execution_start", { toolCallId: "b", toolName: "bash" });
-    expect(text()).toContain("Act: bash x3");
-    await emit("tool_execution_end", { toolCallId: "b", toolName: "bash" });
-    expect(text()).toContain("Act: read x2");
-    await emit("tool_execution_end", { toolCallId: "b", toolName: "bash" });
-    await emit("tool_execution_end", { toolCallId: "unknown", toolName: "write" });
-    await emit("tool_execution_update", { toolCallId: "b", toolName: "bash" });
-    expect(text()).toContain("Act: read x2");
+    expect(text()).not.toContain("Act:");
     await emit("tool_execution_end", { toolCallId: "a/1", toolName: "read" });
-    expect(text()).toContain("Act: codemode");
     await emit("tool_execution_end", { toolCallId: "a", toolName: "codemode" });
-    expect(text()).toContain("Act: running");
-  });
-  it("restores underlying activity after nested user prompts", async () => {
-    const { emit, text } = await setup();
-    await emit("agent_start");
-    await emit("ui_prompt_start", { kind: "confirm" });
-    await emit("ui_prompt_start", { kind: "input" });
-    await emit("message_update", { message: { role: "assistant" }, assistantMessageEvent: { type: "thinking_delta" } });
-    expect(text()).toContain("Act: waiting for user");
-    await emit("ui_prompt_end");
-    expect(text()).toContain("Act: waiting for user");
-    await emit("ui_prompt_end");
-    expect(text()).toContain("Act: thinking");
-  });
-  it("does not report idle until automatic continuations have settled", async () => {
-    const { emit, text } = await setup();
-    await emit("agent_start");
     await emit("agent_end");
-    expect(text()).toContain("Act: running");
     await emit("agent_settled");
-    expect(text()).toContain("Act: idle");
+    expect(text()).not.toContain("Act:");
   });
 });

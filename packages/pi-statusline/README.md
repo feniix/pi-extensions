@@ -16,24 +16,30 @@ Compact (default):
 
 ```text
 Model: ... | Thinking: ... | Ctx: ... | ⎇ ... | dirty: +... | ↑.../↓...
-Provider: ... | <repo> | cwd: ... | 𖠰 ... | Skill: ... | Act: ...
+Provider: ... | <repo> | cwd: ... | 𖠰 ... | Skill: ...
 ```
 
 Expanded, with optional cost and GitHub integration:
 
 ```text
 Model: Opus | Thinking: medium | Ctx: 130K/400K (33%) | ↑18K/↓4K | Cost: $0.12
-⎇ feature/foo ↑2 ↓1 | dirty: +3 | PR #142 | 𖠰 main
-Provider: anthropic | project | cwd: /src/project | Skill: none | Act: responding
+⎇ feature/foo ↑2 ↓1 | dirty: +3 | PR #142
+Provider: anthropic | project | cwd: ~/src/project | Skill: tdd
 ```
 
 Outside Git the middle row disappears unless a session PR is still visible.
 Context uses the reported window or model capacity, warns at 80% usage, and falls back to a percentage or `n/a` when token counts are unavailable.
-The provider comes from the active model, not account files.
+With `showProvider` enabled, the `openai-codex` footer shows `Acct: dev@example.com (Plus)` when the login includes an email, omitting the plan if absent. Other providers and unavailable account information show `Provider: <name>`. Both use the `provider` color (blue in the `claude` preset).
+
+On session start and model changes, the extension asks Pi's model registry for the Codex login and decodes its JWT payload locally for display only. It does not verify the signature, make an account request, or save the token. The model-callable `statusline` tool shows the provider, never the account email. Set `showProvider` to `false` to skip the lookup and hide the slot, for example when sharing your screen.
 
 Other extensions' status messages appear on the last row in status-key order, preserving their ANSI styling.
 Newlines, carriage returns, and tabs in statuses are normalized to spaces.
-On narrow terminals, context and activity/status messages move first, paths shorten, and remaining fields are truncated to the available columns.
+Each row fits independently, keeping fields in order. A single `…` marks shortened text.
+The first row protects model and context percentage, dropping cost before thinking and token totals.
+The Git row shortens a session PR's branch suffix first, drops `dirty: +0` when needed, and keeps the branch prefix, sync counts and PR number/state where possible.
+The last row shortens the path to `…/last/two`, drops extension statuses first, and omits a redundant repository-root path before identity and skill. A distinct subdirectory takes priority over both.
+Only the home directory itself and its descendants use `~`. Unknown thinking levels are omitted; an explicit `off` is shown.
 Emoji, wide characters, combining characters, and ANSI escape sequences are measured using pi-tui's column-aware helpers.
 
 ### Settings
@@ -65,7 +71,9 @@ Local snapshots run in the background after tools and about every five seconds i
 
 Open PRs appear on their branch. Merged and closed branch PRs appear only while their head matches the checkout. On terminals with OSC 8 support, the PR label links to GitHub without printing the URL. In **Herdr on Ghostty** with mouse capture enabled, hold **Ctrl** while hovering to underline the label and **Ctrl-click** to open it. The plain-text tool returns labels without terminal escapes.
 
-With tracking enabled, a successful Bash `gh pr` command targeting one PR (for example `gh pr create` or `gh pr view`) can supply a GitHub PR URL in its output. The latest tracked PR appears with its source branch when no branch PR qualifies, even after switching branches. A closed or merged fallback expires after 30 minutes; reopening clears the expiry. Tracking is session-local. Set `trackSessionPullRequest` to `false` to retain only branch lookups. It has no effect when GitHub is off.
+With tracking enabled, a successful Bash call must run a single-PR command such as `cd ../wt && gh pr create` or `gh pr view` and print exactly one distinct GitHub PR URL. Repeated copies of that URL count once. Quoted examples, comments, failed calls and ambiguous results leave the tracked PR unchanged. A new PR replaces the previous one only after `gh pr view` confirms it.
+
+The latest tracked PR appears with its source branch when no branch PR qualifies, even after switching branches. A closed or merged fallback expires after 30 minutes; reopening clears the expiry. Tracking is session-local. Set `trackSessionPullRequest` to `false` to retain only branch lookups. It has no effect when GitHub is off.
 
 ## Included fields
 
@@ -79,7 +87,6 @@ With tracking enabled, a successful Bash `gh pr` command targeting one PR (for e
 - Current working directory
 - Git worktree label
 - Last explicitly invoked skill
-- Live activity indicator
 - Other extensions' status messages
 - Optional cost and cache-read/cache-write totals
 
@@ -91,33 +98,17 @@ This includes:
 - after user input is submitted
 - when the agent starts and each turn starts
 - while assistant messages are streaming
-- while tools are starting, streaming updates, and finishing
+- when tools start and finish
 - when the agent returns control to the user
 - after thinking-level changes, compaction, or session-tree navigation
 
 To avoid excessive redraws, streaming-triggered footer renders are throttled.
 
-## Activity behavior
-
-The activity segment summarizes what pi is doing right now.
-Examples:
-
-- `Act: queued`
-- `Act: thinking`
-- `Act: responding`
-- `Act: bash`
-- `Act: bash x2`
-- `Act: idle`
-- `Act: waiting for user`
-
-`agent_end` means one agent loop ended, not necessarily that pi is done: retries, compaction, or queued continuations may follow.
-The footer reports idle only after `agent_settled`.
-Blocking extension prompts temporarily show waiting-for-user activity.
-Parallel and nested tool calls are tracked by call ID; the label names the most recently started still-active tool and shows the total active-call count.
+Pi's own working indicator and prompts handle activity. The footer does not repeat them.
 
 ## Skill behavior
 
-The skill segment tracks the latest explicit skill command seen in user input.
+The skill segment appears only after a skill is used and tracks the latest explicit skill invocation.
 Examples:
 - `/skill:release` -> `Skill: release`
 - `/release` -> `Skill: release` if `release` is registered as a skill command in the current session
@@ -150,9 +141,9 @@ Cost is the model-reported cumulative estimate, not a subscription bill.
 
 ## Worktree behavior
 
-- linked worktree -> branch-derived label for that worktree
-- main worktree -> `𖠰 main`
-- outside Git -> no worktree label
+- Linked checkout with a directory name matching the full branch: `𖠰`.
+- Other linked checkouts: `𖠰 <directory>`, for example `𖠰 review-2` on branch `foo`.
+- Main checkout or outside Git: no worktree marker.
 
 ## Palette configuration
 
@@ -173,7 +164,7 @@ Use the `pi-statusline` key for non-secret configuration:
   "pi-statusline": {
     "palette": {
       "model": "#008787",
-      "activity": "#5FAF00"
+      "cost": "#5FAF00"
     }
   }
 }
@@ -194,7 +185,6 @@ Supported palette keys:
 - `separators`
 - `cwd`
 - `worktree`
-- `activity`
 - `provider`, `warning`, `cost`
 - `open`, `merged`, `closed`
 
@@ -230,7 +220,7 @@ The suite launches the **workspace-installed pi** in real pseudo-terminals using
 It interprets output with the pure-JavaScript `@xterm/headless` and Unicode 11 addon; no native npm addons, downloaded native binaries, build approvals, or Python test environment are needed.
 Supported test hosts are **macOS and Linux**, with Node, Git, `script`, `stty`, and a POSIX shell on PATH.
 
-Tests cover fullscreen/regular modes with dark/light themes, 20–140-column resizing, Unicode/status display and removal, prompt waiting/idle transitions, thinking refreshes, and distinct native theme colors.
+Tests cover fullscreen/regular modes with dark/light themes, 20–140-column resizing, Unicode/status display and removal, prompts without duplicate activity, thinking refreshes, and distinct native theme colors.
 Each session uses a temporary Git repo, isolated home/config, offline mode, and a fake provider that rejects model requests.
 No user credentials/settings are inherited and no real provider calls are made.
 A deliberate negative-control test verifies the request guard; another verifies timeout diagnostics.

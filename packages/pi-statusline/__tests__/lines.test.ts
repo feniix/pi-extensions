@@ -24,6 +24,11 @@ describe("statusline line helpers", () => {
     expect(getBranchLabel("main")).toBe("⎇ main");
     expect(getBranchLabel(null)).toBe("⎇ no git");
     expect(getWorktreeLabel("feature")).toBe("𖠰 feature");
+    expect(getWorktreeLabel(null, "main")).toBe("");
+    expect(getWorktreeLabel("foo", "foo")).toBe("𖠰");
+    expect(getWorktreeLabel("main", "main")).toBe("𖠰");
+    expect(getWorktreeLabel("review-2", "foo")).toBe("𖠰 review-2");
+    expect(getWorktreeLabel("foo", "feature/foo")).toBe("𖠰 foo");
     expect(getDirtyLabel(2)).toBe("dirty: +2");
   });
 
@@ -36,9 +41,8 @@ describe("statusline line helpers", () => {
         thinkingLabel: "Thinking: medium",
         contextLabel: "Ctx: 10.0%",
         tokenLabel: "↑1.0k/↓2.0k",
-        gitSnapshot: { repoName: "project", branch: "main", dirtyCount: 3, worktreeLabel: "main" },
+        gitSnapshot: { repoName: "project", branch: "main", dirtyCount: 3, worktreeLabel: null },
         lastSkill: "release",
-        activityLabel: "Act: responding",
       },
       "main",
       120,
@@ -51,9 +55,9 @@ describe("statusline line helpers", () => {
     expect(text).toContain("⎇ main");
     expect(text).toContain("dirty: +3");
     expect(text).toContain("project");
-    expect(text).toContain("𖠰 main");
+    expect(text).not.toContain("𖠰");
     expect(text).toContain("Skill: release");
-    expect(text).toContain("Act: responding");
+    expect(text).not.toContain("Act:");
     expect(lines).toHaveLength(2);
     expect(stripAnsi(lines[0] ?? "").length).toBeLessThanOrEqual(120);
     expect(stripAnsi(lines[1] ?? "").length).toBeLessThanOrEqual(120);

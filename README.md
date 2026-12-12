@@ -15,7 +15,7 @@ More about why this exists and where it is useful: [feniix-hq.net/projects/pi-ex
 | [`@feniix/pi-exa`](packages/pi-exa/) | Exa search, content retrieval, grounded answers, and research planning |
 | [`@feniix/pi-notion`](packages/pi-notion/) | Notion access through the official Notion MCP server |
 | [`@feniix/pi-ref-tools`](packages/pi-ref-tools/) | Token-efficient technical documentation search through Ref.tools |
-| [`@feniix/pi-statusline`](packages/pi-statusline/) | Compact or expanded terminal footer with model usage, live activity, Git status and optional GitHub PR links |
+| [`@feniix/pi-statusline`](packages/pi-statusline/) | Compact or expanded terminal footer with model usage, Git status and optional GitHub PR links |
 
 Follow a package link for its requirements, configuration, tool reference, and
 security notes.

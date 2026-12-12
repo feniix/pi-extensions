@@ -18,7 +18,7 @@ export interface GitSnapshot {
   repoName: string | null;
   branch: string | null;
   dirtyCount: number;
-  worktreeLabel: string;
+  worktreeLabel: string | null;
 }
 
 export interface AssistantUsageLike {
@@ -28,8 +28,6 @@ export interface AssistantUsageLike {
   cacheWrite?: number;
   cost?: { total?: number };
 }
-
-export type ActivityPhase = "idle" | "queued" | "running" | "thinking" | "responding" | "tool";
 
 export interface StatuslinePalette {
   background: string;
@@ -44,7 +42,6 @@ export interface StatuslinePalette {
   separators: string;
   cwd: string;
   worktree: string;
-  activity: string;
   provider: string;
   warning: string;
   cost: string;
@@ -83,6 +80,7 @@ export interface PullRequest {
 interface DisplayDetails {
   pr?: PullRequest;
   provider?: string;
+  accountLabel?: string;
   costLabel?: string;
   warning?: boolean;
   expanded?: boolean;
@@ -95,15 +93,13 @@ export interface StatuslineState extends DisplayDetails {
   tokenLabel: string;
   gitSnapshot: GitSnapshot;
   lastSkill: string | null;
-  activityLabel: string;
-  activityPhase: ActivityPhase;
-  activeToolCount: number;
-  activeToolName: string | null;
   liveAssistantUsage: AssistantUsageLike | null;
 }
 
 export interface StatuslineLinesInput extends DisplayDetails {
   hasGit?: boolean;
+  atRoot?: boolean;
+  syncLabel?: string;
   extensionStatuses?: string[];
   modelLabel: string;
   thinkingLabel: string;
@@ -115,7 +111,6 @@ export interface StatuslineLinesInput extends DisplayDetails {
   cwdLabel: string;
   worktreeLabel: string;
   skillLabel: string;
-  activityLabel: string;
 }
 
 export interface MinimalModel {

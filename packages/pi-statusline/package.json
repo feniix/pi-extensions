@@ -1,7 +1,7 @@
 {
   "name": "@feniix/pi-statusline",
   "version": "1.0.1",
-  "description": "Compact or expanded pi footer with model usage, live activity, Git status and optional GitHub PR links",
+  "description": "Compact or expanded pi footer with model usage, Git status and optional GitHub PR links",
   "keywords": [
     "pi",
     "pi-package",
