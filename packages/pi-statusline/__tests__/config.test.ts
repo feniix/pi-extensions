@@ -34,22 +34,50 @@ describe("pi-statusline config helpers", () => {
     await writeFile(
       join(homeDir, ".pi", "agent", "settings.json"),
       JSON.stringify({
-        "pi-statusline": { palette: { model: "#111111" }, showCost: true, showCache: true },
+        "pi-statusline": {
+          palette: { model: "#111111" },
+          showCost: true,
+          showCache: true,
+          layout: "expanded",
+          preset: "claude",
+          showGitSync: false,
+          showPullRequest: true,
+        },
       }),
     );
     await writeFile(
       join(cwd, ".pi", "settings.json"),
       JSON.stringify({
-        "pi-statusline": { palette: { model: "#222222", repo: "bad" }, showCost: false, showCache: "bad" },
+        "pi-statusline": {
+          palette: { model: "#222222", repo: "bad" },
+          showCost: false,
+          showCache: "bad",
+          layout: "bad",
+          preset: "theme",
+          showGitSync: "bad",
+          showPullRequest: false,
+        },
       }),
     );
     expect(await loadStatuslineSettings(cwd, homeDir)).toEqual({
       palette: { model: "#222222" },
+      layout: "expanded",
+      preset: "theme",
+      showProvider: true,
+      showGitSync: false,
+      showPullRequest: false,
+      trackSessionPullRequest: true,
       showCost: false,
       showCache: true,
     });
     expect(await loadStatuslineSettings(await createTempDir(), await createTempDir())).toEqual({
       palette: {},
+      layout: "compact",
+      preset: "theme",
+      showProvider: true,
+      showGitSync: true,
+      showPullRequest: false,
+      trackSessionPullRequest: true,
       showCost: false,
       showCache: false,
     });

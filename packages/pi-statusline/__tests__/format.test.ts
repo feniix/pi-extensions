@@ -65,16 +65,16 @@ describe("pi-statusline format helpers", () => {
   });
   it("formats compact numbers", () => {
     expect(formatCompactNumber(999)).toBe("999");
-    expect(formatCompactNumber(1_200)).toBe("1.2k");
-    expect(formatCompactNumber(1_000_000)).toBe("1.0M");
+    expect(formatCompactNumber(1_200)).toBe("1.2K");
+    expect(formatCompactNumber(1_000_000)).toBe("1M");
   });
 
   it("formats token pairs", () => {
-    expect(formatTokenPair(18_200, 14_200)).toBe("↑18.2k/↓14.2k");
+    expect(formatTokenPair(18_200, 14_200)).toBe("↑18.2K/↓14.2K");
   });
 
-  it("formats model labels with context window", () => {
-    expect(formatModelLabel({ name: "Opus 4.6", contextWindow: 1_000_000 })).toBe("Model: Opus 4.6 (1.0M context)");
+  it("leaves the window capacity to the context segment", () => {
+    expect(formatModelLabel({ name: "Opus 4.6", contextWindow: 1_000_000 })).toBe("Model: Opus 4.6");
   });
 
   it("exposes the default palette", () => {

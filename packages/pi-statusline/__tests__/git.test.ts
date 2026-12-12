@@ -1,56 +1,39 @@
-import { describe, expect, it } from "vitest";
-import {
-  getWorktreeLabelForPath,
-  isLinkedWorktreeGitDir,
-  parseDirtyCountFromPorcelain,
-  parseWorktreeListPorcelain,
-} from "../extensions/git.js";
+import { expect, it, vi } from "vitest";
+import { getGitSnapshot } from "../extensions/git.js";
 
-describe("pi-statusline git helpers", () => {
-  it("counts dirty paths from porcelain output", () => {
-    const output = " M file-a.ts\n?? file-b.ts\nA  file-c.ts\n";
-    expect(parseDirtyCountFromPorcelain(output)).toBe(3);
-  });
-
-  it("parses porcelain worktree output", () => {
-    const output = [
-      "worktree /repo",
-      "HEAD abcdef",
-      "branch refs/heads/main",
-      "",
-      "worktree /repo-feature",
-      "HEAD 123456",
-      "branch refs/heads/feature/test",
-      "",
-    ].join("\n");
-
-    expect(parseWorktreeListPorcelain(output)).toEqual([
-      { path: "/repo", branch: "refs/heads/main" },
-      { path: "/repo-feature", branch: "refs/heads/feature/test" },
-    ]);
-  });
-
-  it("detects linked worktree git dirs", () => {
-    expect(isLinkedWorktreeGitDir(".git/worktrees/feature")).toBe(true);
-    expect(isLinkedWorktreeGitDir("/tmp/repo/.git/worktrees/feature")).toBe(true);
-    expect(isLinkedWorktreeGitDir(".git")).toBe(false);
-  });
-
-  it("returns branch basename for linked worktree paths", () => {
-    const label = getWorktreeLabelForPath(
-      [
-        { path: "/repo", branch: "refs/heads/main" },
-        { path: "/repo-feature", branch: "refs/heads/feature/test" },
-      ],
-      "/repo-feature",
-      ".git/worktrees/repo-feature",
+const ok = (stdout: string) => ({ code: 0, stdout, stderr: "", killed: false });
+it("reads sync, linked checkout and changed paths in two local commands", async () => {
+  const exec = vi
+    .fn()
+    .mockResolvedValueOnce(ok("/repo-feature\n/repo/.git/worktrees/test\n/repo/.git\n"))
+    .mockResolvedValueOnce(
+      ok(
+        "# branch.oid abc\n# branch.head feature/test\n# branch.ab +2 -1\n1 M. file\n2 R. new\told\n? other\nu UU both\n",
+      ),
     );
-
-    expect(label).toBe("test");
+  expect(await getGitSnapshot({ exec }, "/repo-feature")).toMatchObject({
+    repoName: "repo-feature",
+    branch: "feature/test",
+    head: "abc",
+    ahead: 2,
+    behind: 1,
+    dirtyCount: 4,
+    worktreeLabel: "test",
   });
-
-  it('returns "main" for the main worktree', () => {
-    const label = getWorktreeLabelForPath([{ path: "/repo", branch: "refs/heads/main" }], "/repo", ".git");
-    expect(label).toBe("main");
+  expect(exec).toHaveBeenCalledTimes(2);
+  expect(exec.mock.calls[1][1]).toEqual(expect.arrayContaining(["--no-optional-locks", "--porcelain=v2", "--branch"]));
+});
+it.each([
+  ["(initial)", "new", "new"],
+  ["abcdef0123", "(detached)", "abcdef0"],
+])("handles %s without upstream", async (oid, branch, label) => {
+  const exec = vi
+    .fn()
+    .mockResolvedValueOnce(ok("/repo\n/repo/.git\n/repo/.git"))
+    .mockResolvedValueOnce(ok(`# branch.oid ${oid}\n# branch.head ${branch}\n`));
+  expect(await getGitSnapshot({ exec }, "/repo")).toMatchObject({
+    branch: label,
+    worktreeLabel: "main",
+    dirtyCount: 0,
   });
 });

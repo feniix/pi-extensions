@@ -1,6 +1,6 @@
 import { buildStatusLines, type StatuslineTheme } from "./format.js";
 import { getCwdLabel, getRepoFallbackLabel } from "./session.js";
-import type { StatuslinePalette, StatuslineState } from "./types.js";
+import type { StatuslinePalette, StatuslineSettings, StatuslineState } from "./types.js";
 
 type StatuslineInput = {
   modelLabel: string;
@@ -36,12 +36,15 @@ export function buildLines(
   palette: Partial<StatuslinePalette> = {},
   extensionStatuses: ReadonlyMap<string, string> = new Map(),
   theme?: StatuslineTheme,
+  settings?: StatuslineSettings,
 ): string[] {
+  const { ahead, behind } = state.gitSnapshot;
+  const sync = settings?.showGitSync ? `${ahead ? ` ↑${ahead}` : ""}${behind ? ` ↓${behind}` : ""}` : "";
   const input: StatuslineInput = {
     modelLabel: state.modelLabel,
     thinkingLabel: state.thinkingLabel,
     contextLabel: state.contextLabel,
-    branchLabel: getBranchLabel(branchLabel),
+    branchLabel: getBranchLabel(branchLabel) + sync,
     dirtyLabel: getDirtyLabel(state.gitSnapshot.dirtyCount),
     tokenLabel: state.tokenLabel,
     repoLabel: state.gitSnapshot.repoName || getRepoFallbackLabel(cwd),
@@ -54,6 +57,12 @@ export function buildLines(
   return buildStatusLines(
     {
       ...input,
+      pr: state.pr,
+      expanded: state.expanded,
+      provider: settings?.showProvider ? state.provider : undefined,
+      hasGit: Boolean(state.gitSnapshot.repoName || branchLabel),
+      warning: state.warning,
+      costLabel: state.costLabel,
       extensionStatuses: [...extensionStatuses.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([, text]) =>

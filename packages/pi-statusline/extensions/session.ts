@@ -142,20 +142,27 @@ export function getThinkingLabel(thinkingLevel?: string): string {
   return `Thinking: ${thinkingLevel || "off"}`;
 }
 
-export function getContextLabel(contextUsage: ContextUsageLike | undefined, model?: MinimalModel): string {
+export function contextDetails(contextUsage: ContextUsageLike | undefined, model?: MinimalModel) {
   const percent = contextUsage?.percent;
-  if (typeof percent === "number" && Number.isFinite(percent)) {
-    return `Ctx: ${percent.toFixed(1)}%`;
-  }
-
   const tokens = contextUsage?.tokens;
-  const contextWindow = contextUsage?.contextWindow ?? model?.contextWindow;
+  const capacity = contextUsage?.contextWindow;
+  const contextWindow = capacity && capacity > 0 ? capacity : model?.contextWindow;
   if (typeof tokens === "number" && Number.isFinite(tokens) && contextWindow && contextWindow > 0) {
     const computedPercent = (tokens / contextWindow) * 100;
-    return `Ctx: ${computedPercent.toFixed(1)}%`;
+    const count = (n: number) => (n >= 1000 && n < 1000000 ? `${Math.round(n / 1000)}K` : formatCompactNumber(n));
+    return {
+      contextLabel: `Ctx: ${count(tokens)}/${count(contextWindow)} (${Math.round(computedPercent)}%)`,
+      warning: computedPercent >= 80,
+    };
   }
+  if (typeof percent === "number" && Number.isFinite(percent)) {
+    return { contextLabel: `Ctx: ${percent.toFixed(1)}%`, warning: percent >= 80 };
+  }
+  return { contextLabel: "Ctx: n/a", warning: false };
+}
 
-  return "Ctx: n/a";
+export function getContextLabel(usage: ContextUsageLike | undefined, model?: MinimalModel) {
+  return contextDetails(usage, model).contextLabel;
 }
 
 export function getModelLabel(model?: MinimalModel): string {

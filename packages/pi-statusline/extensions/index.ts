@@ -1,11 +1,12 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { loadStatuslineSettings } from "./config.js";
+import { defaults, loadStatuslineSettings } from "./config.js";
 import { stripAnsi } from "./format.js";
-import { getGitSnapshot } from "./git.js";
+import { monitorGit } from "./git.js";
+import { resultUrl, targetsPR, watchPullRequests } from "./github.js";
 import { buildLines } from "./lines.js";
 import { createRenderScheduler } from "./render-scheduler.js";
-import { createUsageTracker, formatUsageLabel, getContextLabel, getModelLabel, getThinkingLabel } from "./session.js";
+import { contextDetails, createUsageTracker, formatUsageLabel, getModelLabel, getThinkingLabel } from "./session.js";
 import { createInitialState, getActivityLabel } from "./state.js";
 import type { ActivityPhase, AssistantUsageLike, CommandLike, GitSnapshot, StatuslineSettings } from "./types.js";
 import { createUiOnlyHandler } from "./ui-mode.js";
@@ -14,10 +15,10 @@ export { buildLines, getBranchLabel, getDirtyLabel, getWorktreeLabel } from "./l
 export { createInitialGitSnapshot, createInitialState, getActivityLabel } from "./state.js";
 
 const FOOTER_RENDER_THROTTLE_MS = 100;
+const READ_ONLY_TOOLS = new Set(["read", "ls", "grep", "find", "fffind", "ffgrep", "statusline"]);
 const STALE_EXTENSION_CONTEXT_MESSAGE = "This extension ctx is stale after session replacement or reload";
 
 type DynamicCtx = Pick<ExtensionContext, "model" | "sessionManager" | "getContextUsage" | "hasUI" | "mode">;
-type GitCtx = Pick<ExtensionContext, "cwd" | "hasUI">;
 type SkillToolEvent = { args?: { skill?: string }; tool_input?: { skill?: string } };
 type AssistantMessageEventLike = { type?: string };
 type AssistantMessageLike = { role?: string; usage?: AssistantUsageLike };
@@ -52,14 +53,16 @@ export function extractSkillName(text: string, commands: ReadonlyArray<CommandLi
 
 export default function statuslineExtension(pi: ExtensionAPI) {
   let state = createInitialState();
-  let footerRegistered = false;
+  let git: ReturnType<typeof monitorGit> | undefined;
+  let pulls: ReturnType<typeof watchPullRequests> | undefined;
+  const displayedState = () => ({ ...state, pr: pulls?.current(state.gitSnapshot) });
   const footerRenderScheduler = createRenderScheduler(FOOTER_RENDER_THROTTLE_MS, isStaleExtensionContextError);
-  let settings: StatuslineSettings = { palette: {}, showCost: false, showCache: false };
+  let settings: StatuslineSettings = defaults;
   let footerCwd = "";
   let sessionEpoch = 0;
   let statuslineToolRegistered = false;
   let promptDepth = 0;
-  const activeTools = new Map<string, string>();
+  const activeTools = new Map<string, { name: string; trackPR: boolean }>();
   const usageTracker = createUsageTracker();
 
   const updateActivity = (
@@ -78,7 +81,7 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   };
 
   const updateToolActivity = () => {
-    const toolName = [...activeTools.values()].at(-1) ?? null;
+    const toolName = [...activeTools.values()].at(-1)?.name ?? null;
     updateActivity(activeTools.size > 0 ? "tool" : "running", toolName, activeTools.size);
   };
 
@@ -105,13 +108,21 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     };
   };
 
+  const usageLabels = (totals: ReturnType<typeof usageTracker.read>) => {
+    const expanded = settings.layout === "expanded";
+    return {
+      expanded,
+      tokenLabel: formatUsageLabel(totals, { showCache: settings.showCache, showCost: !expanded && settings.showCost }),
+      costLabel: expanded && settings.showCost ? `Cost: $${totals.cost.toFixed(2)}` : undefined,
+    };
+  };
   const readDynamicState = (ctx: Pick<ExtensionContext, "model" | "sessionManager" | "getContextUsage">) => {
-    const totals = usageTracker.read(ctx.sessionManager);
     return {
       modelLabel: getModelLabel(ctx.model),
+      provider: ctx.model?.provider,
       thinkingLabel: getThinkingLabel(pi.getThinkingLevel()),
-      contextLabel: getContextLabel(ctx.getContextUsage(), ctx.model),
-      tokenLabel: formatUsageLabel(totals, settings),
+      ...contextDetails(ctx.getContextUsage(), ctx.model),
+      ...usageLabels(usageTracker.read(ctx.sessionManager)),
     };
   };
 
@@ -123,20 +134,12 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   };
 
   const applyGitSnapshot = (gitSnapshot: GitSnapshot) => {
+    pulls?.update(gitSnapshot);
     state = {
       ...state,
       gitSnapshot,
     };
-  };
-
-  const refreshGitState = async (cwd: string, epoch = sessionEpoch): Promise<boolean> => {
-    const gitSnapshot = await getGitSnapshot(pi, cwd);
-    if (epoch !== sessionEpoch) {
-      return false;
-    }
-
-    applyGitSnapshot(gitSnapshot);
-    return true;
+    rerenderFooter();
   };
 
   const setSkill = (skillName: string | null | undefined) => {
@@ -156,34 +159,6 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     if (ctx.hasUI) {
       rerenderFooter(immediate);
     }
-  };
-
-  const refreshGitFooter = async (ctx: GitCtx, immediate = false) => {
-    const cwd = ctx.cwd;
-    const hasUI = ctx.hasUI;
-    const epoch = sessionEpoch;
-
-    const updated = await refreshGitState(cwd, epoch);
-    if (hasUI && updated) {
-      rerenderFooter(immediate);
-    }
-  };
-
-  const refreshState = async (ctx: ExtensionContext): Promise<boolean> => {
-    const cwd = ctx.cwd;
-    const epoch = sessionEpoch;
-    const dynamicState = readDynamicState(ctx);
-    const gitSnapshot = await getGitSnapshot(pi, cwd);
-    if (epoch !== sessionEpoch) {
-      return false;
-    }
-
-    state = {
-      ...state,
-      ...dynamicState,
-      gitSnapshot,
-    };
-    return true;
   };
 
   const registerStatuslineTool = () => {
@@ -216,12 +191,25 @@ export default function statuslineExtension(pi: ExtensionAPI) {
         }
 
         const cwd = ctx.cwd;
-        if (!(await refreshState(ctx))) {
+        const epoch = sessionEpoch;
+        refreshDynamicState(ctx);
+        await git?.read();
+        if (epoch === sessionEpoch) await pulls?.read();
+        if (epoch !== sessionEpoch) {
           return unavailable();
         }
 
         const text = stripAnsi(
-          buildLines(cwd, state, state.gitSnapshot.branch, undefined, settings.palette).join("\n"),
+          buildLines(
+            cwd,
+            displayedState(),
+            state.gitSnapshot.branch,
+            undefined,
+            settings.palette,
+            undefined,
+            undefined,
+            settings,
+          ).join("\n"),
         );
         return {
           content: [{ type: "text", text }],
@@ -239,12 +227,15 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     const ui = ctx.ui;
 
     state = createInitialState();
-    settings = { palette: {}, showCost: false, showCache: false };
+    settings = defaults;
     usageTracker.clear();
     promptDepth = 0;
     activeTools.clear();
     footerCwd = cwd;
-    footerRegistered = false;
+    git?.stop();
+    git = undefined;
+    pulls?.stop();
+    pulls = undefined;
     footerRenderScheduler.clear();
 
     if (!hasUI) {
@@ -252,55 +243,50 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     }
 
     registerStatuslineTool();
-    if (mode !== "tui") {
-      const loadedSettings = await loadStatuslineSettings(cwd);
-      if (epoch === sessionEpoch) settings = loadedSettings;
-      return;
+    const monitor = monitorGit(pi, cwd, applyGitSnapshot);
+    git = monitor;
+    if (mode === "tui") {
+      refreshDynamicState(ctx);
+      monitor.start();
     }
-    refreshDynamicState(ctx);
-    const usage = usageTracker.read(ctx.sessionManager);
-
-    const [loadedSettings, gitSnapshot] = await Promise.all([loadStatuslineSettings(cwd), getGitSnapshot(pi, cwd)]);
+    const usage = mode === "tui" ? usageTracker.read(ctx.sessionManager) : undefined;
+    const loadedSettings = await loadStatuslineSettings(cwd);
     if (epoch !== sessionEpoch) {
       return;
     }
 
     settings = loadedSettings;
-    applyGitSnapshot(gitSnapshot);
-    state = { ...state, tokenLabel: formatUsageLabel(usage, settings) };
+    const watcher = settings.showPullRequest ? watchPullRequests(pi, cwd, rerenderFooter) : undefined;
+    pulls = watcher;
+    if (!usage) return;
+    watcher?.update(state.gitSnapshot);
+    state = { ...state, ...usageLabels(usage) };
 
-    if (footerRegistered) {
-      return;
-    }
-
-    footerRegistered = true;
     ui.setFooter((tui, theme, footerData) => {
       footerRenderScheduler.setRenderCallback(() => tui.requestRender());
       const disposeBranchChange = footerData.onBranchChange(() => {
-        const branchChangeEpoch = sessionEpoch;
-        const branchChangeCwd = footerCwd;
-        void refreshGitState(branchChangeCwd, branchChangeEpoch).then((updated) => {
-          if (updated) {
-            rerenderFooter(true);
-          }
-        });
+        watcher?.invalidate();
+        monitor.branchChanged();
       });
 
       return {
         dispose() {
-          footerRenderScheduler.clear();
+          if (epoch === sessionEpoch) footerRenderScheduler.clear();
+          monitor.stop();
+          watcher?.stop();
           disposeBranchChange();
         },
         invalidate() {},
         render(width: number): string[] {
           return buildLines(
             footerCwd,
-            state,
-            footerData.getGitBranch(),
+            displayedState(),
+            state.gitSnapshot.branch,
             width,
             settings.palette,
             footerData.getExtensionStatuses(),
             theme,
+            settings,
           );
         },
       };
@@ -309,7 +295,10 @@ export default function statuslineExtension(pi: ExtensionAPI) {
 
   pi.on("session_shutdown", async () => {
     sessionEpoch += 1;
-    footerRegistered = false;
+    git?.stop();
+    git = undefined;
+    pulls?.stop();
+    pulls = undefined;
     footerRenderScheduler.clear();
     footerCwd = "";
     usageTracker.clear();
@@ -414,7 +403,12 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   pi.on(
     "tool_execution_start",
     createUiOnlyHandler(async (event, ctx) => {
-      activeTools.set(event.toolCallId, event.toolName);
+      activeTools.set(event.toolCallId, {
+        name: event.toolName,
+        trackPR: Boolean(
+          pulls && settings.trackSessionPullRequest && event.toolName === "bash" && targetsPR(event.args?.command),
+        ),
+      });
       updateToolActivity();
       refreshDynamicFooter(ctx, true);
 
@@ -445,12 +439,16 @@ export default function statuslineExtension(pi: ExtensionAPI) {
   pi.on(
     "tool_execution_end",
     createUiOnlyHandler(async (event, ctx) => {
-      if (!activeTools.delete(event.toolCallId)) {
-        return;
+      const tool = activeTools.get(event.toolCallId);
+      if (!tool) return;
+      activeTools.delete(event.toolCallId);
+      if (tool.trackPR && event.isError === false) {
+        const url = resultUrl(event.result);
+        if (url) pulls?.track(url);
       }
       updateToolActivity();
       refreshDynamicFooter(ctx, true);
-      await refreshGitFooter(ctx);
+      if (!READ_ONLY_TOOLS.has(tool.name)) void git?.refresh();
     }),
   );
 
@@ -460,9 +458,8 @@ export default function statuslineExtension(pi: ExtensionAPI) {
       clearLiveUsage();
       activeTools.clear();
       updateActivity("running", null, 0);
-      if (await refreshState(ctx)) {
-        rerenderFooter(true);
-      }
+      refreshDynamicFooter(ctx, true);
+      void git?.refresh();
     }),
   );
 
@@ -472,18 +469,14 @@ export default function statuslineExtension(pi: ExtensionAPI) {
       clearLiveUsage();
       activeTools.clear();
       updateActivity("idle", null, 0);
-      if (await refreshState(ctx)) {
-        rerenderFooter(true);
-      }
+      refreshDynamicFooter(ctx, true);
     }),
   );
 
   pi.on(
     "model_select",
     createUiOnlyHandler(async (_event, ctx) => {
-      if (await refreshState(ctx)) {
-        rerenderFooter(true);
-      }
+      refreshDynamicFooter(ctx, true);
     }),
   );
 

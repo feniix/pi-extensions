@@ -1,11 +1,23 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { defaultPalette } from "./palette.js";
+import { claudePalette, defaultPalette } from "./palette.js";
 import type { StatuslineConfig, StatuslinePalette, StatuslinePaletteInput, StatuslineSettings } from "./types.js";
 
 const STATUSLINE_CONFIG_KEY = "pi-statusline";
 const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+export const defaults: StatuslineSettings = {
+  palette: {},
+  layout: "compact",
+  preset: "theme",
+  showProvider: true,
+  showGitSync: true,
+  showPullRequest: false,
+  trackSessionPullRequest: true,
+  showCost: false,
+  showCache: false,
+};
 
 export function isValidHexColor(value: unknown): value is string {
   return typeof value === "string" && HEX_COLOR_PATTERN.test(value);
@@ -90,11 +102,26 @@ export async function loadStatuslineSettings(cwd: string, homeDir = homedir()): 
 
   const global = extractStatuslineConfig(globalSettings);
   const project = extractStatuslineConfig(projectSettings);
-  const flag = (key: "showCost" | "showCache") =>
-    typeof project?.[key] === "boolean" ? project[key] : typeof global?.[key] === "boolean" ? global[key] : false;
-  return {
-    palette: { ...sanitizePaletteInput(global?.palette), ...sanitizePaletteInput(project?.palette) },
-    showCost: flag("showCost"),
-    showCache: flag("showCache"),
+  const settings = { ...defaults };
+  for (const config of [global, project]) {
+    if (!config) continue;
+    if (config.layout === "compact" || config.layout === "expanded") settings.layout = config.layout;
+    if (config.preset === "theme" || config.preset === "claude") settings.preset = config.preset;
+    for (const key of [
+      "showCost",
+      "showCache",
+      "showProvider",
+      "showGitSync",
+      "showPullRequest",
+      "trackSessionPullRequest",
+    ] as const) {
+      if (typeof config[key] === "boolean") settings[key] = config[key];
+    }
+  }
+  settings.palette = {
+    ...(settings.preset === "claude" ? claudePalette : {}),
+    ...sanitizePaletteInput(global?.palette),
+    ...sanitizePaletteInput(project?.palette),
   };
+  return settings;
 }

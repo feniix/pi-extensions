@@ -14,7 +14,7 @@ describe("pi-statusline session helpers", () => {
   it("shows optional cumulative cost and cache detail without changing the default token label", () => {
     const totals = { input: 100, output: 40, cacheRead: 2000, cacheWrite: 500, cost: 0.125 };
     expect(formatUsageLabel(totals)).toBe("↑100/↓40");
-    expect(formatUsageLabel(totals, { showCost: true, showCache: true })).toBe("↑100/↓40 R2.0k W500 $0.125");
+    expect(formatUsageLabel(totals, { showCost: true, showCache: true })).toBe("↑100/↓40 R2K W500 $0.125");
   });
   it("caches completed totals and counts a finalized message once across persistence", () => {
     const tracker = createUsageTracker();
@@ -126,7 +126,7 @@ describe("pi-statusline session helpers", () => {
     const label = getTokenLabel([
       { type: "message", message: { role: "assistant", usage: { input: 18_000, output: 4_200 } } },
     ]);
-    expect(label).toBe("↑18.0k/↓4.2k");
+    expect(label).toBe("↑18K/↓4.2K");
   });
 
   it("formats token label with live assistant usage", () => {
@@ -134,7 +134,7 @@ describe("pi-statusline session helpers", () => {
       [{ type: "message", message: { role: "assistant", usage: { input: 18_000, output: 4_200 } } }],
       { input: 18_500, output: 4_400 },
     );
-    expect(label).toBe("↑36.5k/↓8.6k");
+    expect(label).toBe("↑36.5K/↓8.6K");
   });
 
   it("formats context label from explicit percent", () => {
@@ -142,7 +142,7 @@ describe("pi-statusline session helpers", () => {
   });
 
   it("computes context label from tokens and context window", () => {
-    expect(getContextLabel({ tokens: 110_000 }, { contextWindow: 1_000_000 })).toBe("Ctx: 11.0%");
+    expect(getContextLabel({ tokens: 110_000 }, { contextWindow: 1_000_000 })).toBe("Ctx: 110K/1M (11%)");
   });
 
   it("formats thinking label", () => {

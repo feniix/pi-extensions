@@ -1,6 +1,6 @@
 # @feniix/pi-statusline
 
-A fixed two-line status display for pi.
+A compact or expanded status display for pi.
 
 Requires **pi 1.x** (tested with pi 1.0.3).
 
@@ -12,16 +12,60 @@ In TUI/RPC sessions, it exposes a model-callable `statusline` tool for explicit 
 
 ## Display
 
+Compact (default):
+
 ```text
 Model: ... | Thinking: ... | Ctx: ... | ⎇ ... | dirty: +... | ↑.../↓...
-<repo> | cwd: ... | 𖠰 ... | Skill: ... | Act: ...
+Provider: ... | <repo> | cwd: ... | 𖠰 ... | Skill: ... | Act: ...
 ```
 
-Other extensions' status messages are appended to the second line in status-key order, preserving their ANSI styling.
-Newlines, carriage returns, and tabs in statuses are normalized to spaces so the footer remains two physical rows.
-On narrow terminals, context moves to the front of the first line, and activity/status messages move to the front of the second.
-Remaining fields are truncated to the available terminal columns; the footer always uses exactly two lines.
+Expanded, with optional cost and GitHub integration:
+
+```text
+Model: Opus | Thinking: medium | Ctx: 130K/400K (33%) | ↑18K/↓4K | Cost: $0.12
+⎇ feature/foo ↑2 ↓1 | dirty: +3 | PR #142 | 𖠰 main
+Provider: anthropic | project | cwd: /src/project | Skill: none | Act: responding
+```
+
+Outside Git the middle row disappears unless a session PR is still visible.
+Context uses the reported window or model capacity, warns at 80% usage, and falls back to a percentage or `n/a` when token counts are unavailable.
+The provider comes from the active model, not account files.
+
+Other extensions' status messages appear on the last row in status-key order, preserving their ANSI styling.
+Newlines, carriage returns, and tabs in statuses are normalized to spaces.
+On narrow terminals, context and activity/status messages move first, paths shorten, and remaining fields are truncated to the available columns.
 Emoji, wide characters, combining characters, and ANSI escape sequences are measured using pi-tui's column-aware helpers.
+
+### Settings
+
+Set `pi-statusline` in `~/.pi/agent/settings.json` or `.pi/settings.json`. Valid project values override global ones. These are the defaults:
+
+```json
+{
+  "pi-statusline": {
+    "layout": "compact",
+    "preset": "theme",
+    "showProvider": true,
+    "showGitSync": true,
+    "showPullRequest": false,
+    "trackSessionPullRequest": true,
+    "showCost": false,
+    "showCache": false
+  }
+}
+```
+
+For the three-row example, set `layout` to `expanded`, `preset` to `claude`, and both `showCost` and `showPullRequest` to `true`. Layout and palette are independent. The `claude` preset uses fixed foreground colors; explicit palette overrides always win.
+
+### Git and optional GitHub links
+
+Local snapshots run in the background after tools and about every five seconds in the TUI. Overlapping requests coalesce. `showGitSync` shows nonzero commits ahead (↑) and behind (↓) the local upstream reference. The extension never fetches.
+
+**GitHub is off by default.** Enabling `showPullRequest` allows network requests through an already authenticated `gh` CLI. Lookups run on branch changes and about once a minute, without prompting, with a five-second timeout. No CLI or login is required for local Git information. RPC does not poll.
+
+Open PRs appear on their branch. Merged and closed branch PRs appear only while their head matches the checkout. On terminals with OSC 8 support, the PR label links to GitHub without printing the URL. In **Herdr on Ghostty** with mouse capture enabled, hold **Ctrl** while hovering to underline the label and **Ctrl-click** to open it. The plain-text tool returns labels without terminal escapes.
+
+With tracking enabled, a successful Bash `gh pr` command targeting one PR (for example `gh pr create` or `gh pr view`) can supply a GitHub PR URL in its output. The latest tracked PR appears with its source branch when no branch PR qualifies, even after switching branches. A closed or merged fallback expires after 30 minutes; reopening clears the expiry. Tracking is session-local. Set `trackSessionPullRequest` to `false` to retain only branch lookups. It has no effect when GitHub is off.
 
 ## Included fields
 
@@ -100,7 +144,7 @@ Enable optional detail in global or project settings:
 }
 ```
 
-Example: `↑18.2k/↓14.2k R120.0k W5.0k $0.125`.
+Example: `↑18.2K/↓14.2K R120K W5K $0.125`.
 Both flags default to `false`; project booleans override global booleans, and invalid values are ignored.
 Cost is the model-reported cumulative estimate, not a subscription bill.
 
@@ -108,7 +152,7 @@ Cost is the model-reported cumulative estimate, not a subscription bill.
 
 - linked worktree -> branch-derived label for that worktree
 - main worktree -> `𖠰 main`
-- non-git repo -> `𖠰 no git`
+- outside Git -> no worktree label
 
 ## Palette configuration
 
@@ -151,11 +195,13 @@ Supported palette keys:
 - `cwd`
 - `worktree`
 - `activity`
+- `provider`, `warning`, `cost`
+- `open`, `merged`, `closed`
 
 Behavior:
 
 - project settings override global settings
-- missing keys use the active pi theme in the footer
+- missing keys use the selected preset
 - invalid color values are ignored
 - colors must be 6-digit hex values like `#008787`
 - the legacy `background` key remains accepted for compatibility but does not paint the footer

@@ -1,6 +1,8 @@
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
+  getCapabilities,
   getTerminalColorMode,
+  hyperlink,
   parseColor,
   stripTerminalSequences,
   styleText,
@@ -15,6 +17,8 @@ type SegmentColor = keyof StatuslinePalette;
 type StyledSegment = {
   text: string;
   color?: SegmentColor;
+  href?: string;
+  suffix?: string;
 };
 
 export type StatuslineTheme = Pick<Theme, "style">;
@@ -32,15 +36,21 @@ const themeColors: Record<SegmentColor, ThemeColor> = {
   cwd: "muted",
   worktree: "accent",
   activity: "success",
+  provider: "accent",
+  warning: "error",
+  cost: "success",
+  open: "success",
+  merged: "accent",
+  closed: "dim",
 };
 
 export function formatCompactNumber(value: number): string {
   const absValue = Math.abs(value);
   if (absValue >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(1)}M`;
+    return `${Number((value / 1_000_000).toFixed(1))}M`;
   }
   if (absValue >= 1_000) {
-    return `${(value / 1_000).toFixed(1)}k`;
+    return `${Number((value / 1_000).toFixed(1))}K`;
   }
   return String(value);
 }
@@ -49,21 +59,8 @@ export function formatTokenPair(input: number, output: number): string {
   return `↑${formatCompactNumber(input)}/↓${formatCompactNumber(output)}`;
 }
 
-export function formatContextWindow(contextWindow?: number): string | null {
-  if (!contextWindow || contextWindow <= 0) {
-    return null;
-  }
-  return `${formatCompactNumber(contextWindow)} context`;
-}
-
 export function formatModelLabel(model?: MinimalModel): string {
-  if (!model) {
-    return "Model: none";
-  }
-
-  const baseName = model.name?.trim() || model.id?.trim() || "none";
-  const contextSuffix = formatContextWindow(model.contextWindow);
-  return contextSuffix ? `Model: ${baseName} (${contextSuffix})` : `Model: ${baseName}`;
+  return `Model: ${model?.name?.trim() || model?.id?.trim() || "none"}`;
 }
 
 export function stripAnsi(text: string): string {
@@ -104,13 +101,14 @@ function buildStyledLine(
     const isFirst = index === 0;
     const separator = isFirst ? "" : " | ";
     const separatorWidth = separator.length;
-    const segmentWidth = visibleWidth(segment.text);
+    const fullText = segment.text + (segment.suffix ?? "");
+    const segmentWidth = visibleWidth(fullText);
 
     if (width === undefined) {
       if (!isFirst) {
         rendered.push(colorize(separator, "separators", palette, theme));
       }
-      rendered.push(segment.color ? colorize(segment.text, segment.color, palette, theme) : segment.text);
+      rendered.push(segment.color ? colorize(fullText, segment.color, palette, theme) : fullText);
       continue;
     }
 
@@ -134,8 +132,13 @@ function buildStyledLine(
     }
 
     const needsTruncation = segmentWidth > segmentAvailableWidth;
-    const nextText = needsTruncation ? truncatePlainText(segment.text, segmentAvailableWidth) : segment.text;
-    rendered.push(segment.color ? colorize(nextText, segment.color, palette, theme) : nextText);
+    const nextText = needsTruncation ? truncatePlainText(fullText, segmentAvailableWidth) : fullText;
+    const linkLabel = segment.suffix && nextText.startsWith(segment.text) ? segment.text : nextText;
+    const styled = segment.color ? colorize(linkLabel, segment.color, palette, theme) : linkLabel;
+    rendered.push(
+      segment.href && getCapabilities().hyperlinks ? hyperlink(styled, segment.href) : styled,
+      nextText.slice(linkLabel.length),
+    );
     usedWidth += visibleWidth(nextText);
 
     if (needsTruncation) {
@@ -155,22 +158,37 @@ export function buildStatusLines(
   const firstSegments: StyledSegment[] = [
     { text: input.modelLabel, color: "model" },
     { text: input.thinkingLabel, color: "thinking" },
-    { text: input.contextLabel, color: "context" },
-    { text: input.branchLabel, color: "branch" },
-    { text: input.dirtyLabel, color: "dirty" },
-    { text: input.tokenLabel, color: "token" },
+    { text: input.contextLabel, color: input.warning ? "warning" : "context" },
   ];
+  const git: StyledSegment[] =
+    input.hasGit === false
+      ? []
+      : [
+          { text: input.branchLabel, color: "branch" },
+          { text: input.dirtyLabel, color: "dirty" },
+        ];
+  if (input.pr) {
+    const { state, number, url } = input.pr;
+    const color = state === "OPEN" ? "open" : state === "MERGED" ? "merged" : "closed";
+    const suffix = input.pr.fallback ? ` (${stripAnsi(truncateToWidth(input.pr.branch, 32, "…"))})` : "";
+    git.push({ text: `PR #${number}${color === "open" ? "" : ` ${color}`}`, color, href: url, suffix });
+  }
+  if (!input.expanded) firstSegments.push(...git);
+  firstSegments.push({ text: input.tokenLabel, color: "token" });
+  if (input.costLabel) firstSegments.push({ text: input.costLabel, color: "cost" });
   const statusSegments: StyledSegment[] = (input.extensionStatuses ?? []).map((text) => ({ text }));
-  const secondSegments: StyledSegment[] = [
-    { text: input.repoLabel, color: "repo" },
-    { text: input.cwdLabel, color: "cwd" },
-    { text: input.worktreeLabel, color: "worktree" },
-    { text: input.skillLabel, color: "skill" },
-    { text: input.activityLabel, color: "activity" },
-    ...statusSegments,
-  ];
+  const environment: StyledSegment[] = [];
+  if (input.provider) environment.push({ text: `Provider: ${input.provider}`, color: "provider" });
+  if (input.hasGit !== false) environment.push({ text: input.repoLabel, color: "repo" });
+  const cwd: StyledSegment = { text: input.cwdLabel.replace(/[\r\n\t]/g, " "), color: "cwd" };
+  environment.push(cwd);
+  if (input.hasGit !== false)
+    (input.expanded ? git : environment).push({ text: input.worktreeLabel, color: "worktree" });
+  environment.push({ text: input.skillLabel, color: "skill" });
+  const activity: StyledSegment[] = [{ text: input.activityLabel, color: "activity" }, ...statusSegments];
+  const secondSegments = [...environment, ...activity];
   const fits = (segments: StyledSegment[]) =>
-    width === undefined || visibleWidth(segments.map(({ text }) => text).join(" | ")) <= width;
+    width === undefined || visibleWidth(segments.map(({ text, suffix }) => text + (suffix ?? "")).join(" | ")) <= width;
   const line1 = buildStyledLine(
     fits(firstSegments)
       ? firstSegments
@@ -179,14 +197,9 @@ export function buildStatusLines(
     palette,
     theme,
   );
-  const line2 = buildStyledLine(
-    fits(secondSegments)
-      ? secondSegments
-      : [...secondSegments.slice(4, 5), ...statusSegments, ...secondSegments.slice(0, 4)],
-    width,
-    palette,
-    theme,
-  );
+  const narrow = !fits(secondSegments);
+  if (narrow) cwd.text = cwd.text.replace(/^cwd: .+[\\/]/, "cwd: …/");
+  const line2 = buildStyledLine(narrow ? [...activity, ...environment] : secondSegments, width, palette, theme);
 
-  return [line1, line2];
+  return input.expanded && git.length ? [line1, buildStyledLine(git, width, palette, theme), line2] : [line1, line2];
 }

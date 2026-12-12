@@ -1,7 +1,7 @@
 {
   "name": "@feniix/pi-statusline",
   "version": "1.0.1",
-  "description": "Fixed two-line status footer for pi with model, thinking, context, git, token, worktree, and skill indicators",
+  "description": "Compact or expanded pi footer with model usage, live activity, Git status and optional GitHub PR links",
   "keywords": [
     "pi",
     "pi-package",

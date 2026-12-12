@@ -11,6 +11,7 @@ type Options = {
   mode: "fullscreen" | "regular";
   theme: "dark" | "light";
   name?: string;
+  expanded?: boolean;
 };
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -83,8 +84,21 @@ export class TerminalSession {
     const stateFile = join(scratch, "state.json");
     try {
       await Promise.all([mkdir(cwd), mkdir(agent, { recursive: true })]);
+      if (options.expanded) {
+        await writeFile(
+          join(agent, "settings.json"),
+          JSON.stringify({ "pi-statusline": { layout: "expanded", preset: "claude", showPullRequest: true } }),
+        );
+        await writeFile(
+          join(scratch, "gh"),
+          `#!/bin/sh
+printf '%s\\n' '{"number":142,"url":"https://github.com/example/project/pull/142","state":"OPEN","headRefName":"smoke","headRefOid":"abc"}'
+`,
+          { mode: 0o755 },
+        );
+      }
       const env = {
-        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        PATH: `${scratch}:${process.env.PATH ?? "/usr/bin:/bin"}`,
         HOME: home,
         TMPDIR: scratch,
         TERM: "xterm-256color",
@@ -95,7 +109,8 @@ export class TerminalSession {
         PI_SKIP_VERSION_CHECK: "1",
         PI_TELEMETRY: "0",
         PI_IMAGE_PROTOCOL: "none",
-        PI_HYPERLINKS: "0",
+        PI_HYPERLINKS: options.expanded ? "1" : "0",
+        TERM_PROGRAM: options.expanded ? "herdr" : "xterm",
         STATUSLINE_SMOKE_STATE: stateFile,
       };
       execFileSync("git", ["init", "-q", "--initial-branch=smoke"], { cwd, env });
@@ -147,11 +162,15 @@ export class TerminalSession {
     );
   }
 
-  footer(): string[] {
+  hasPRLink() {
+    return this.raw.includes("\x1b]8;;https://github.com/example/project/pull/142");
+  }
+
+  footer(count = 2): string[] {
     const lines = this.screen();
     const starts = lines.flatMap((line, index) => (/^(Model:|Ctx:)/.test(line) ? [index] : []));
     if (starts.length !== 1) return [];
-    return lines.slice(starts[0], starts[0] + 2);
+    return lines.slice(starts[0], starts[0] + count);
   }
 
   cellWidth(text: string): number | undefined {

@@ -14,29 +14,19 @@ import statuslineExtension, {
 
 const sessionIdentity = { getLeafId: () => "leaf", getSessionId: () => "session" };
 const testTheme = { style: (text: string) => text };
+function snapshot(args: string[], root = "/tmp/project") {
+  const stdout = args.includes("status")
+    ? "# branch.head main\n# branch.oid abc\n1 M. file.ts\n"
+    : `${root}\n${root}/.git\n${root}/.git`;
+  return { code: 0, stdout, stderr: "", killed: false };
+}
 
 function createMockPi() {
   return {
     on: vi.fn(),
     getThinkingLevel: vi.fn(() => "medium"),
     exec: vi.fn(async (_cmd: string, args: string[]) => {
-      const joined = args.join(" ");
-      if (joined.includes("rev-parse --is-inside-work-tree"))
-        return { code: 0, stdout: "true", stderr: "", killed: false };
-      if (joined.includes("rev-parse --show-toplevel"))
-        return { code: 0, stdout: "/tmp/project", stderr: "", killed: false };
-      if (joined.includes("rev-parse --git-dir")) return { code: 0, stdout: ".git", stderr: "", killed: false };
-      if (joined.includes("branch --show-current")) return { code: 0, stdout: "main", stderr: "", killed: false };
-      if (joined.includes("status --porcelain")) return { code: 0, stdout: " M file.ts\n", stderr: "", killed: false };
-      if (joined.includes("worktree list --porcelain")) {
-        return {
-          code: 0,
-          stdout: "worktree /tmp/project\nHEAD abc\nbranch refs/heads/main\n",
-          stderr: "",
-          killed: false,
-        };
-      }
-      return { code: 1, stdout: "", stderr: "", killed: false };
+      return snapshot(args);
     }),
     getCommands: vi.fn(() => [{ name: "release", source: "skill" }]),
     registerTool: vi.fn(),
@@ -250,7 +240,7 @@ describe("pi-statusline extension runtime", () => {
     mockPi.exec.mockImplementation(async (_cmd: string, args: string[], options?: { cwd?: string }) => {
       const cwd = options?.cwd ?? "/tmp/fast";
       const joined = args.join(" ");
-      if (cwd === "/tmp/slow" && joined.includes("rev-parse --is-inside-work-tree") && !slowGitReleased) {
+      if (cwd === "/tmp/slow" && joined.includes("rev-parse") && !slowGitReleased) {
         await new Promise<void>((resolve) => {
           releaseSlowGit = () => {
             slowGitReleased = true;
@@ -259,32 +249,7 @@ describe("pi-statusline extension runtime", () => {
         });
       }
 
-      if (joined.includes("rev-parse --is-inside-work-tree"))
-        return { code: 0, stdout: "true", stderr: "", killed: false };
-      if (joined.includes("rev-parse --show-toplevel")) {
-        return {
-          code: 0,
-          stdout: cwd === "/tmp/slow" ? "/tmp/slow-repo" : "/tmp/fast-repo",
-          stderr: "",
-          killed: false,
-        };
-      }
-      if (joined.includes("rev-parse --git-dir")) return { code: 0, stdout: ".git", stderr: "", killed: false };
-      if (joined.includes("branch --show-current")) {
-        return { code: 0, stdout: cwd === "/tmp/slow" ? "slow-branch" : "fast-branch", stderr: "", killed: false };
-      }
-      if (joined.includes("status --porcelain")) {
-        return { code: 0, stdout: cwd === "/tmp/slow" ? " M slow.ts\n" : "", stderr: "", killed: false };
-      }
-      if (joined.includes("worktree list --porcelain")) {
-        return {
-          code: 0,
-          stdout: `worktree ${cwd === "/tmp/slow" ? "/tmp/slow-repo" : "/tmp/fast-repo"}\nHEAD abc\nbranch refs/heads/main\n`,
-          stderr: "",
-          killed: false,
-        };
-      }
-      return { code: 1, stdout: "", stderr: "", killed: false };
+      return snapshot(args, `${cwd}-repo`);
     });
 
     statuslineExtension(mockPi as unknown as ExtensionAPI);
@@ -326,7 +291,7 @@ describe("pi-statusline extension runtime", () => {
     releaseSlowGit?.();
     await slowStart;
 
-    const footerFactory = setFooter.mock.calls[0]?.[0];
+    const footerFactory = setFooter.mock.calls.at(-1)?.[0];
     const footer = footerFactory?.({ requestRender: vi.fn() }, testTheme, {
       getGitBranch: () => "fast-branch",
       getExtensionStatuses: () => new Map(),
@@ -368,28 +333,14 @@ describe("pi-statusline extension runtime", () => {
 
     mockPi.exec.mockImplementation(async (_cmd: string, args: string[]) => {
       const joined = args.join(" ");
-      if (joined.includes("rev-parse --is-inside-work-tree")) {
+      if (joined.includes("rev-parse")) {
         if (blockNextGitRefresh) {
           await new Promise<void>((resolve) => {
             releaseGit = resolve;
           });
         }
-        return { code: 0, stdout: "true", stderr: "", killed: false };
       }
-      if (joined.includes("rev-parse --show-toplevel"))
-        return { code: 0, stdout: "/tmp/project", stderr: "", killed: false };
-      if (joined.includes("rev-parse --git-dir")) return { code: 0, stdout: ".git", stderr: "", killed: false };
-      if (joined.includes("branch --show-current")) return { code: 0, stdout: "main", stderr: "", killed: false };
-      if (joined.includes("status --porcelain")) return { code: 0, stdout: "", stderr: "", killed: false };
-      if (joined.includes("worktree list --porcelain")) {
-        return {
-          code: 0,
-          stdout: "worktree /tmp/project\nHEAD abc\nbranch refs/heads/main\n",
-          stderr: "",
-          killed: false,
-        };
-      }
-      return { code: 1, stdout: "", stderr: "", killed: false };
+      return snapshot(args);
     });
 
     statuslineExtension(mockPi as unknown as ExtensionAPI);
@@ -419,6 +370,8 @@ describe("pi-statusline extension runtime", () => {
 
     blockNextGitRefresh = true;
     const result = agentEndHandler?.({}, ctx);
+    expect(requestRender).toHaveBeenCalledTimes(1);
+    requestRender.mockClear();
     for (let i = 0; i < 20 && !releaseGit; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
@@ -435,23 +388,7 @@ describe("pi-statusline extension runtime", () => {
     const mockPi = createMockPi();
     mockPi.exec.mockImplementation(async (_cmd: string, args: string[]) => {
       await Promise.resolve();
-      const joined = args.join(" ");
-      if (joined.includes("rev-parse --is-inside-work-tree"))
-        return { code: 0, stdout: "true", stderr: "", killed: false };
-      if (joined.includes("rev-parse --show-toplevel"))
-        return { code: 0, stdout: "/tmp/project", stderr: "", killed: false };
-      if (joined.includes("rev-parse --git-dir")) return { code: 0, stdout: ".git", stderr: "", killed: false };
-      if (joined.includes("branch --show-current")) return { code: 0, stdout: "main", stderr: "", killed: false };
-      if (joined.includes("status --porcelain")) return { code: 0, stdout: " M file.ts\n", stderr: "", killed: false };
-      if (joined.includes("worktree list --porcelain")) {
-        return {
-          code: 0,
-          stdout: "worktree /tmp/project\nHEAD abc\nbranch refs/heads/main\n",
-          stderr: "",
-          killed: false,
-        };
-      }
-      return { code: 1, stdout: "", stderr: "", killed: false };
+      return snapshot(args);
     });
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     statuslineExtension(mockPi as unknown as ExtensionAPI);

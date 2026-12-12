@@ -13,6 +13,18 @@ afterEach(async () => {
   session = undefined;
 });
 
+it.each(modes)("renders expanded linked PRs across resizes in %s mode", async (mode) => {
+  session = await TerminalSession.start({ mode, theme: "dark", expanded: true, name: "expanded" });
+  await session.waitFor("expanded footer", () => session?.footer(3)[1]?.includes("PR #142") ?? false);
+  expect(session.footer(3)[2]).toContain("Act: idle");
+  expect(session.hasPRLink()).toBe(true);
+  expect(session.screen().join("\n")).not.toContain("github.com");
+  await session.resize(40);
+  await session.waitFor("narrow expanded", () => session?.footer(3)[2]?.startsWith("Act: idle") ?? false);
+  expect(session.footer(3)[0]).toMatch(/^Ctx:/);
+  expect(session.footer(3)[1]).toContain("⎇ smoke");
+});
+
 it.each(cases)("renders the local statusline using workspace pi: $mode / $theme", async (options) => {
   session = await TerminalSession.start({ ...options, name: "startup" });
   await session.waitFor(
@@ -80,7 +92,10 @@ it.each(cases)("normalizes multiline statuses into the footer: $mode / $theme", 
   expect(session.footer()).toHaveLength(2);
   expect(session.screen().filter((line) => line.includes("MULTILINE SECOND DONE"))).toHaveLength(1);
   await session.resize(40);
-  expect(session.footer()[1]).toContain("MULTILINE SECOND DONE");
+  await session.waitFor(
+    "complete resized multiline status",
+    () => session?.footer()[1]?.includes("MULTILINE SECOND DONE") ?? false,
+  );
 });
 
 it.each(modes)("uses distinct native dark/light footer colors in %s mode", async (mode) => {
