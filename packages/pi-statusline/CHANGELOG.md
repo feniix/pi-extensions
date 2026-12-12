@@ -7,6 +7,21 @@ publication metadata. Dates are npm publication dates (UTC).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-12
+
+### Added
+
+- Opt into a three-row footer with `layout: "expanded"` and Claude-style colors with `preset: "claude"`. The compact layout and active Pi theme remain the defaults.
+- Show context usage against capacity, warn at 80%, and display local Git ahead/behind counts without fetching.
+- Enable `showPullRequest` for clickable GitHub PR labels and session tracking across branch changes. GitHub access is off by default.
+- Show the active provider or, for Codex, the account email and optional plan in the terminal footer. Set `showProvider: false` to hide the slot and skip the lookup. The model-callable tool never includes the account label.
+
+### Changed
+
+- Refresh Git in the background, coalesce overlapping requests, and use two Git commands per ordinary snapshot.
+- Fit rows independently, abbreviate home paths, and label only linked worktrees. Omit unused skills and unknown thinking levels.
+- Remove the duplicate `Act:` field in favor of Pi's own progress indicator. Other extensions' statuses remain at the end of the last row and drop first when space is limited.
+
 ## [1.0.1] - 2026-10-24
 
 ### Changed
