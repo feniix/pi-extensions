@@ -37,7 +37,7 @@ Other extensions' status messages appear on the last row in status-key order, pr
 Newlines, carriage returns, and tabs in statuses are normalized to spaces.
 Each row fits independently, keeping fields in order. A single `…` marks shortened text.
 The first row protects model and context percentage, dropping cost before thinking and token totals.
-The Git row shortens a session PR's branch suffix first, drops `dirty: +0` when needed, and keeps the branch prefix, sync counts and PR number/state where possible.
+The Git row first shortens a session PR's source branch with `…`, then omits it, leaving `↗ PR #448 merged`. It drops `dirty: +0` next and keeps the current branch, sync counts and PR number/state where possible.
 The last row shortens the path to `…/last/two`, drops extension statuses first, and omits a redundant repository-root path before identity and skill. A distinct subdirectory takes priority over both.
 Only the home directory itself and its descendants use `~`. Unknown thinking levels are omitted; an explicit `off` is shown.
 Emoji, wide characters, combining characters, and ANSI escape sequences are measured using pi-tui's column-aware helpers.
@@ -73,7 +73,9 @@ Open PRs appear on their branch. Merged and closed branch PRs appear only while 
 
 With tracking enabled, a successful Bash call must run a single-PR command such as `cd ../wt && gh pr create` or `gh pr view` and print exactly one distinct GitHub PR URL. Repeated copies of that URL count once. Quoted examples, comments, failed calls and ambiguous results leave the tracked PR unchanged. A new PR replaces the previous one only after `gh pr view` confirms it.
 
-The latest tracked PR appears with its source branch when no branch PR qualifies, even after switching branches. A closed or merged fallback expires after 30 minutes; reopening clears the expiry. Tracking is session-local. Set `trackSessionPullRequest` to `false` to retain only branch lookups. It has no effect when GitHub is off.
+When no branch PR qualifies, the latest tracked PR appears as `↗ EVA-966-trim-published-tests: PR #448 merged`, even after switching branches. The arrow and source branch use the branch colour and sit outside the link. Only the PR label is linked and coloured by state. The current branch's own PR has no arrow.
+
+An open session PR stays across prompts. A closed or merged session PR stays until your next prompt, regardless of elapsed time. Tracking is session-local. Set `trackSessionPullRequest` to `false` to retain only branch lookups. It has no effect when GitHub is off.
 
 ## Included fields
 

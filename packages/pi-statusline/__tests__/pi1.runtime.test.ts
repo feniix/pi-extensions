@@ -216,7 +216,7 @@ describe("PR footer", () => {
     await view(newer.url);
     finish(ok(JSON.stringify(pr)));
     await vi.advanceTimersByTimeAsync(0);
-    expect(text()).toContain("PR #3 (feature)");
+    expect(text()).toContain("↗ feature: PR #3");
     expect(text()).not.toContain("PR #142");
   });
   it("ignores an out-of-order branch result and retains the new branch through a timeout", async ({
@@ -263,7 +263,7 @@ describe("PR footer", () => {
     expect(raw()).toContain("PR #142");
     expect(raw()).not.toMatch(/Provider:|github\.com|\]8;;/);
   });
-  it("tracks only successful single-PR commands, prefers branch PRs and expires a closed fallback", async ({
+  it("tracks only successful single-PR commands, prefers branch PRs and clears ended PRs on input", async ({
     onTestFinished,
   }) => {
     vi.useFakeTimers();
@@ -294,24 +294,29 @@ describe("PR footer", () => {
     expect(text()).toContain("PR #142");
     git.branch = "main";
     await vi.advanceTimersByTimeAsync(5000);
-    expect(text()).toContain("PR #7 (fix)");
+    expect(text()).toContain("↗ fix: PR #7");
     await run("gh pr view 142", true, url);
     await run("gh pr view 7; gh pr view 142", false, `${other.url}\n${url}`);
-    expect(text()).toContain("PR #7 (fix)");
+    expect(text()).toContain("↗ fix: PR #7");
     gh.mockRejectedValueOnce(new Error("could not confirm PR"));
     await run("gh pr view 142", false, url);
-    expect(text()).toContain("PR #7 (fix)");
-    expect(raw()).toContain("PR #7\x1b]8;;\x1b\\ (fix)");
+    await emit("input", { source: "interactive", text: "continue" });
+    expect(raw()).toContain(`↗ fix: \x1b]8;;${other.url}\x1b\\PR #7\x1b]8;;\x1b\\`);
     other.state = "CLOSED";
     await run("gh pr close 7");
-    expect(text()).toContain("PR #7 closed (fix)");
-    await vi.advanceTimersByTimeAsync(30 * 60000 - 1);
-    expect(text()).toContain("PR #7 closed");
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(31 * 60000);
+    await emit("input", { source: "extension", text: "automatic" });
+    expect(text()).toContain("↗ fix: PR #7 closed");
+    await emit("input", { source: "interactive", text: "next" });
+    expect(text()).not.toContain("PR #7");
+    other.state = "MERGED";
+    await run("gh pr view 7");
+    expect(text()).toContain("↗ fix: PR #7 merged");
+    await emit("input", { source: "rpc", text: "next" });
     expect(text()).not.toContain("PR #7");
     other.state = "OPEN";
     await run("gh pr reopen 7");
-    expect(text()).toContain("PR #7 (fix)");
+    expect(text()).toContain("↗ fix: PR #7");
     await emit("session_start");
     expect(text()).not.toContain("PR #7");
   });

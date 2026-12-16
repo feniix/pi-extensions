@@ -7,8 +7,11 @@ interface Field {
   text: string;
   color?: keyof StatuslinePalette;
   href?: string;
+  prefix?: string;
   suffix?: string;
 }
+
+const sessionPrefix = (branch: string) => (branch ? `↗ ${branch}: ` : "↗ ");
 
 // Only unstyled labels are shortened. Extension statuses keep their ANSI intact or drop as a unit.
 function shorten(text: string, width: number) {
@@ -28,7 +31,10 @@ class Row {
   }
   get overflow() {
     if (this.width === Infinity) return 0;
-    const used = this.fields.reduce((sum, field) => sum + visibleWidth(field.text + (field.suffix ?? "")), 0);
+    const used = this.fields.reduce(
+      (sum, field) => sum + visibleWidth((field.prefix ?? "") + field.text + (field.suffix ?? "")),
+      0,
+    );
     return Math.max(0, used + Math.max(0, this.fields.length - 1) * separator.length - this.width);
   }
   drop(field: Field) {
@@ -48,16 +54,23 @@ class Row {
   finish() {
     if (this.width <= 0) return [];
     // Only the last indispensable field can remain over budget at extremely small widths.
-    if (this.fields.length === 1) this.trim(this.fields[0], 1);
+    if (this.fields.length === 1) {
+      const field = this.fields[0];
+      if (field.prefix && this.width <= 2) {
+        field.prefix = "↗";
+        field.text = "";
+        field.href = undefined;
+      } else this.trim(field, 1);
+    }
     return this.fields;
   }
 }
 
 function fitGit(row: Row, input: StatuslineLinesInput, branch: Field, dirty: Field, pr: Field, tree: Field) {
   if (!row.overflow) return;
-  if (pr.suffix && input.pr) {
-    const available = visibleWidth(pr.suffix) - row.overflow - 3;
-    pr.suffix = available >= 2 ? ` (${shorten(input.pr.branch, available)})` : "";
+  if (pr.prefix && input.pr) {
+    const available = visibleWidth(input.pr.branch) - row.overflow;
+    pr.prefix = sessionPrefix(available >= 2 ? shorten(input.pr.branch, available) : "");
   }
   if (dirty.text === "dirty: +0") row.drop(dirty);
   // Leave room for a typical ticket prefix (⎇ EVA-919…) before sacrificing other fields.
@@ -85,7 +98,7 @@ export function layoutRows(input: StatuslineLinesInput, width = Infinity): Field
   );
   if (pull) {
     pr.href = pull.url;
-    if (pull.fallback) pr.suffix = ` (${pull.branch})`;
+    if (pull.fallback) pr.prefix = sessionPrefix(pull.branch);
   }
   const tokens = first.add(input.tokenLabel, "token");
   const cost = first.add(input.costLabel, "cost");

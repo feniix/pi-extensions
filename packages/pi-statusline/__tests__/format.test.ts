@@ -79,8 +79,18 @@ describe("shared footer layout", () => {
     expect(rows(48)[1]).toMatch(/^⎇ EVA-919-.*… ↑5 ↓2 \| PR #409 \| 𖠰 review-2$/);
     expect(rows(46, { dirtyLabel: "dirty: +3" })[1]).toContain("PR #409 | 𖠰 review-2");
     const pr = { ...example.pr, fallback: true, state: "MERGED" as const, branch: "feature/this-is-a-long-name" };
-    expect(rows(55, { branchLabel: "⎇ dev", worktreeLabel: "", pr })[1]).toMatch(/PR #409 merged \(feat.*…\)$/);
-    expect(rows(32, { branchLabel: "⎇ dev", worktreeLabel: "", pr })[1]).toBe("⎇ dev ↑5 ↓2 | PR #409 merged");
+    const input = { ...example, branchLabel: "⎇ dev", worktreeLabel: "", pr };
+    const theme = { style: (text: string, style: ThemeStyle) => `[${style.fg}:${text}]` };
+    expect(stripAnsi(buildStatusLines(input, 100, {}, theme)[1])).toContain(
+      `[text:↗ ${pr.branch}: ][accent:PR #409 merged]`,
+    );
+    expect(rows(55, input)[1]).toMatch(/dirty: \+0 \| ↗ feat.*…: PR #409 merged$/);
+    expect(rows(32, input)[1]).toBe("⎇ dev ↑5 ↓2 | ↗ PR #409 merged");
+    for (let width = 1; width <= 80; width++) {
+      const line = rows(width, input)[1];
+      expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      expect(line).toContain("↗");
+    }
   });
   it("keeps the branch visible without a PR even in a tiny pane", () => {
     expect(rows(8, { pr: undefined })[1]).toMatch(/^⎇ .*…$/);

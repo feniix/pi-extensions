@@ -80,12 +80,13 @@ export function buildStatusLines(
   // Apply links only after fitting. The fallback branch and separators are never clickable.
   return layoutRows(input, width).map((row) =>
     row
-      .map(({ text, color, href, suffix }, index) => {
-        const prefix = index ? colorize(separator, "separators", palette, theme) : "";
-        const value = href ? text : text + (suffix ?? "");
+      .map(({ text, color, href, prefix, suffix }, index) => {
+        const divider = index ? colorize(separator, "separators", palette, theme) : "";
+        const source = prefix ? colorize(prefix, "branch", palette, theme) : "";
+        const value = text + (suffix ?? "");
         const styled = color ? colorize(value, color, palette, theme) : value;
         const label = href && width !== undefined && getCapabilities().hyperlinks ? hyperlink(styled, href) : styled;
-        return prefix + label + (href ? (suffix ?? "") : "");
+        return divider + source + label;
       })
       .join(""),
   );

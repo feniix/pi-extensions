@@ -2,7 +2,6 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { GitSnapshot, PullRequest } from "./types.js";
 
 const interval = 60_000;
-const retention = 30 * interval;
 const pullUrl = /^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/([1-9]\d*)$/;
 
 export function targetsPR(command: unknown) {
@@ -92,7 +91,6 @@ async function lookup(
 interface SessionPR {
   url: string;
   pr?: PullRequest;
-  endedAt?: number;
   due: number;
   pending?: Promise<void>;
 }
@@ -108,7 +106,6 @@ export function watchPullRequests(pi: ExtensionAPI, cwd: string, render: () => v
   let candidate: SessionPR | undefined;
   function remember(session: SessionPR, pr: PullRequest) {
     session.pr = pr;
-    session.endedAt = pr.state === "OPEN" ? undefined : (session.endedAt ?? Date.now());
     session.due = Date.now() + interval;
   }
   function resolveSession(session: SessionPR) {
@@ -137,6 +134,11 @@ export function watchPullRequests(pi: ExtensionAPI, cwd: string, render: () => v
   }
   return {
     invalidate,
+    onPrompt() {
+      if (!tracked?.pr || tracked.pr.state === "OPEN") return;
+      if (candidate === tracked) candidate = undefined;
+      tracked = undefined;
+    },
     track(target: string) {
       if (controller.signal.aborted) return;
       if (candidate?.url === target) return;
@@ -163,9 +165,7 @@ export function watchPullRequests(pi: ExtensionAPI, cwd: string, render: () => v
     read: () => Promise.all([pending, tracked?.pending, candidate?.pending]),
     current(git: GitSnapshot) {
       if (branchPR && (branchPR.state === "OPEN" || (git.head && branchPR.head === git.head))) return branchPR;
-      if (tracked?.pr && (tracked.endedAt === undefined || Date.now() - tracked.endedAt < retention))
-        return { ...tracked.pr, fallback: true };
-      return undefined;
+      return tracked?.pr ? { ...tracked.pr, fallback: true } : undefined;
     },
     stop() {
       invalidate();

@@ -301,7 +301,8 @@ export default function statuslineExtension(pi: ExtensionAPI) {
     prCalls.clear();
   });
 
-  const handleUiInput = createUiOnlyHandler(async (event: { text: string }, ctx: DynamicCtx) => {
+  const handleUiInput = createUiOnlyHandler(async (event: { text: string; source: string }, ctx: DynamicCtx) => {
+    if (event.source !== "extension") pulls?.onPrompt();
     clearLiveUsage();
     refreshDynamicFooter(ctx, true);
 
