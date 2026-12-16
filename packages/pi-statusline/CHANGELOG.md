@@ -7,6 +7,13 @@ publication metadata. Dates are npm publication dates (UTC).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
+### Changed
+
+- Distinguish a session PR from the current branch's own PR with a branch-coloured prefix outside the link: `↗ feature: PR #448 merged`. Narrow rows shorten the source branch, then hide it while keeping the arrow.
+- Keep closed or merged session PRs until your next prompt instead of expiring them after 30 minutes. Open PRs stay across prompts.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added
